@@ -56,6 +56,13 @@ func captureWindowToPng(pid: pid_t, outPath: String) async throws {
 
 let args = CommandLine.arguments
 
+if args.count >= 2 && args[1] == "--frontmost" {
+    if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+        print(pid)
+    }
+    exit(0)
+}
+
 if args.count >= 4 && args[1] == "--shot" {
     guard let targetPid = pid_t(args[2]) else {
         fputs("Usage: bnav-indicator --shot <chrome-pid> <output-png>\n", stderr)
@@ -75,9 +82,10 @@ if args.count >= 4 && args[1] == "--shot" {
 }
 
 guard args.count >= 2, let targetPid = pid_t(args[1]) else {
-    fputs("Usage: bnav-indicator <chrome-pid> | --shot <chrome-pid> <output-png>\n", stderr)
+    fputs("Usage: bnav-indicator <chrome-pid> [restore-pid] | --shot <chrome-pid> <output-png> | --frontmost\n", stderr)
     exit(2)
 }
+let restorePid: pid_t? = args.count >= 3 ? pid_t(args[2]) : nil
 
 var activeStream: SCStream?
 let outputHandler = DiscardOutput()
@@ -132,6 +140,12 @@ Task {
         try stream.addStreamOutput(outputHandler, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         activeStream = stream
+
+        if let rPid = restorePid, rPid != targetPid {
+            await MainActor.run {
+                NSRunningApplication(processIdentifier: rPid)?.activate(options: [])
+            }
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2, repeating: 2)

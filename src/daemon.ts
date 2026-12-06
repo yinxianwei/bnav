@@ -1,4 +1,4 @@
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import os from 'os';
@@ -24,7 +24,24 @@ import {
 } from './config';
 import { DebugStore } from './debug';
 
-function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | null {
+function getFrontmostPid(): number | null {
+  if (os.platform() !== 'darwin') return null;
+  const binPath = path.join(__dirname, 'bnav-indicator');
+  if (!fs.existsSync(binPath)) return null;
+  try {
+    const out = execFileSync(binPath, ['--frontmost'], { encoding: 'utf8' }).trim();
+    const pid = Number(out);
+    return pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function startMacIndicator(
+  isCdp: boolean,
+  headless: boolean,
+  restorePid: number | null
+): ChildProcess | null {
   if (
     os.platform() !== 'darwin' ||
     headless ||
@@ -40,7 +57,10 @@ function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | nu
   const chromePid = findChromePid(isCdp);
   if (!chromePid) return null;
 
-  const child = spawn(binPath, [String(chromePid)], { stdio: 'ignore' });
+  const args = restorePid
+    ? [String(chromePid), String(restorePid)]
+    : [String(chromePid)];
+  const child = spawn(binPath, args, { stdio: 'ignore' });
   child.unref();
   return child;
 }
@@ -55,6 +75,8 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const restorePid =
+    process.env.BNAV_HEADLESS === 'false' ? getFrontmostPid() : null;
   const handle = await launchBrowser();
   const { context, isCdp, headless, cdpUrl } = handle;
   const debug = new DebugStore();
@@ -67,7 +89,7 @@ async function main(): Promise<void> {
   const wiredDialogs = new WeakSet<Page>();
 
   let activePage: Page | null = context.pages()[0] || (await context.newPage());
-  const indicatorProc = startMacIndicator(isCdp, headless);
+  const indicatorProc = startMacIndicator(isCdp, headless, restorePid);
 
   const attachPageListeners = (page: Page) => {
     debug.attachPage(page);

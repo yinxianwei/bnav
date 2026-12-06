@@ -177,7 +177,7 @@ export async function launchBrowser(): Promise<BrowserHandle> {
   const isMac = os.platform() === 'darwin';
   const headless = process.env.BNAV_HEADLESS
     ? process.env.BNAV_HEADLESS === 'true'
-    : !isMac;
+    : true;
 
   const context = await chromium.launchPersistentContext(DATA_DIR, {
     headless,

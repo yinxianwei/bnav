@@ -67,7 +67,8 @@ Developer Debug & Diagnostics:
   bnav stop                               Close browser/detach & stop daemon
 
 Global Options:
-  --session <name>                        Isolate daemon, socket & browser profile`;
+  --session <name>                        Isolate daemon, socket & browser profile
+  --headed                                Launch visible browser window (default headless)`;
 
 function requestSocket(payload: Record<string, unknown>): Promise<RpcResponse> {
   return new Promise((resolve, reject) => {
@@ -165,7 +166,7 @@ async function handleAttach(rest: string[]): Promise<void> {
     const isMac = os.platform() === 'darwin';
     const headless = process.env.BNAV_HEADLESS
       ? process.env.BNAV_HEADLESS === 'true'
-      : !isMac;
+      : true;
     const chromeArgs = [
       `--remote-debugging-port=${port}`,
       `--user-data-dir=${CDP_DATA_DIR}`,
@@ -265,6 +266,7 @@ function stripGlobalFlags(argv: string[]): string[] {
       continue;
     }
     if (argv[i].startsWith('--session=')) continue;
+    if (argv[i] === '--headed') continue;
     out.push(argv[i]);
   }
   return out;

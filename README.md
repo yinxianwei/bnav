@@ -93,7 +93,7 @@ bnav --session agent-b stop
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `BNAV_HEADLESS` | 是否无头运行 (`true` / `false`) | macOS 默认 `false`，Linux 默认 `true` |
+| `BNAV_HEADLESS` | 是否无头运行 (`true` / `false`) | 默认 `true`（传 `--headed` 可打开有头窗口） |
 | `BNAV_CDP_URL` | 接管已打开的 Chrome（如 `http://127.0.0.1:9222`） | 未设置（使用持久化 Context） |
 | `BNAV_CHROME_PATH` | 自定义 Chrome/Chromium 可执行文件路径 | macOS 自动探测系统 Chrome |
 | `BNAV_DATA_DIR` | 持久化浏览器配置目录 | `~/.bnav/profile` |
