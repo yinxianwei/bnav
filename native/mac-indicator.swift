@@ -23,8 +23,59 @@ func findTargetWindow(pid: pid_t) async throws -> SCWindow? {
     }
 }
 
-guard CommandLine.arguments.count >= 2, let targetPid = pid_t(CommandLine.arguments[1]) else {
-    fputs("Usage: bnav-indicator <chrome-pid>\n", stderr)
+func captureWindowToPng(pid: pid_t, outPath: String) async throws {
+    guard let window = try await findTargetWindow(pid: pid) else {
+        throw NSError(
+            domain: "bnav-indicator",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "No visible window found for pid \(pid)"]
+        )
+    }
+
+    let scale = await MainActor.run { NSScreen.main?.backingScaleFactor ?? 2.0 }
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let config = SCStreamConfiguration()
+    config.width = Int(window.frame.width * scale)
+    config.height = Int(window.frame.height * scale)
+    config.showsCursor = false
+
+    let image = try await SCScreenshotManager.captureImage(
+        contentFilter: filter,
+        configuration: config
+    )
+    let rep = NSBitmapImageRep(cgImage: image)
+    guard let pngData = rep.representation(using: .png, properties: [:]) else {
+        throw NSError(
+            domain: "bnav-indicator",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"]
+        )
+    }
+    try pngData.write(to: URL(fileURLWithPath: outPath))
+}
+
+let args = CommandLine.arguments
+
+if args.count >= 4 && args[1] == "--shot" {
+    guard let targetPid = pid_t(args[2]) else {
+        fputs("Usage: bnav-indicator --shot <chrome-pid> <output-png>\n", stderr)
+        exit(2)
+    }
+    let outPath = args[3]
+    Task {
+        do {
+            try await captureWindowToPng(pid: targetPid, outPath: outPath)
+            exit(0)
+        } catch {
+            fputs("bnav-indicator: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+    dispatchMain()
+}
+
+guard args.count >= 2, let targetPid = pid_t(args[1]) else {
+    fputs("Usage: bnav-indicator <chrome-pid> | --shot <chrome-pid> <output-png>\n", stderr)
     exit(2)
 }
 
@@ -82,7 +133,6 @@ Task {
         try await stream.startCapture()
         activeStream = stream
 
-        // Exit automatically if target Chrome process terminates
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2, repeating: 2)
         timer.setEventHandler {

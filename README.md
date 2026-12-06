@@ -43,7 +43,7 @@ bnav scroll <up|down>                   # 滚动一屏并返回新 snapshot
 bnav wait <ms|text|css:sel>             # 等待毫秒、文本或 CSS 选择器出现
 bnav tabs                               # 列出所有打开的标签页
 bnav tab <index>                        # 切换到指定标签页
-bnav shot [--som] [path]                # 截图（--som 叠加编号框），输出图片路径
+bnav shot [--som] [--window] [path]      # 截图（--som 叠加编号框，--window 截完整 macOS 窗口）
 bnav eval <js|->                        # 执行 JS 并输出 JSON（'-' 从 stdin 读取）
 ```
 

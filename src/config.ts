@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -61,6 +62,31 @@ export function saveCdpUrl(url: string | null): void {
   }
   fs.mkdirSync(BASE_DIR, { recursive: true });
   fs.writeFileSync(CDP_FILE, url, 'utf8');
+}
+
+export function findChromePid(isCdp: boolean): number | null {
+  try {
+    const out = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' });
+    const marker = isCdp
+      ? `--user-data-dir=${CDP_DATA_DIR}`
+      : `--user-data-dir=${DATA_DIR}`;
+    for (const line of out.split('\n')) {
+      if (!line.includes(marker) || line.includes('--type=')) continue;
+      const pid = Number(line.trim().split(/\s+/, 1)[0]);
+      if (pid > 0) return pid;
+    }
+    if (isCdp) {
+      for (const line of out.split('\n')) {
+        if (line.includes('Google Chrome.app/Contents/MacOS/Google Chrome') && !line.includes('--type=')) {
+          const pid = Number(line.trim().split(/\s+/, 1)[0]);
+          if (pid > 0) return pid;
+        }
+      }
+    }
+  } catch {
+    // Ignore ps errors
+  }
+  return null;
 }
 
 export async function launchBrowser(): Promise<BrowserHandle> {

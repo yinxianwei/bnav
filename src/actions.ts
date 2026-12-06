@@ -1,7 +1,9 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { BrowserContext, Cookie, devices, Dialog, Page } from 'playwright-core';
-import { SHOTS_DIR, SOCKET_PATH, TRACES_DIR } from './config';
+import { findChromePid, SHOTS_DIR, SOCKET_PATH, TRACES_DIR } from './config';
 import { DebugStore, inspectElement } from './debug';
 import {
   captureSnapshot,
@@ -236,6 +238,20 @@ export async function runAction(
         ? path.resolve(String(args.path))
         : path.join(SHOTS_DIR, `shot-${Date.now()}.png`);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
+
+      if (args.window) {
+        if (os.platform() !== 'darwin' || ctx.headless) {
+          throw new Error('shot --window is only supported in macOS headed mode.');
+        }
+        const binPath = path.join(__dirname, 'bnav-indicator');
+        if (!fs.existsSync(binPath)) {
+          throw new Error('bnav-indicator binary not found. Run npm run build.');
+        }
+        const pid = findChromePid(ctx.isCdp);
+        if (!pid) throw new Error('Could not locate Chrome window process.');
+        execFileSync(binPath, ['--shot', String(pid), outPath], { stdio: 'pipe' });
+        return outPath;
+      }
 
       if (args.som) {
         await captureSnapshot(page);

@@ -1,4 +1,4 @@
-import { ChildProcess, execFileSync, spawn } from 'child_process';
+import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import os from 'os';
@@ -14,27 +14,12 @@ import {
 import {
   BASE_DIR,
   BRIDGE_PORT,
-  DATA_DIR,
+  findChromePid,
   launchBrowser,
   saveCdpUrl,
   SOCKET_PATH,
 } from './config';
 import { DebugStore } from './debug';
-
-function findChromePidForDataDir(dataDir: string): number | null {
-  try {
-    const out = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' });
-    const marker = `--user-data-dir=${dataDir}`;
-    for (const line of out.split('\n')) {
-      if (!line.includes(marker) || line.includes('--type=')) continue;
-      const pid = Number(line.trim().split(/\s+/, 1)[0]);
-      if (pid > 0) return pid;
-    }
-  } catch {
-    // Ignore ps errors
-  }
-  return null;
-}
 
 function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | null {
   if (
@@ -49,7 +34,7 @@ function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | nu
   const binPath = path.join(__dirname, 'bnav-indicator');
   if (!fs.existsSync(binPath)) return null;
 
-  const chromePid = findChromePidForDataDir(DATA_DIR);
+  const chromePid = findChromePid(isCdp);
   if (!chromePid) return null;
 
   const child = spawn(binPath, [String(chromePid)], { stdio: 'ignore' });

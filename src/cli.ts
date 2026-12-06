@@ -37,7 +37,7 @@ Navigation & Interaction:
   bnav wait <ms|text|css:sel>             Wait for delay, text, or selector
   bnav tabs                               List open tabs
   bnav tab <index>                        Switch to tab index
-  bnav shot [--som] [path]                Take screenshot (--som ref boxes)
+  bnav shot [--som] [--window] [path]     Screenshot (--som refs, --window full OS window)
   bnav eval <js|->                        Evaluate JS ('-' reads stdin)
 
 Emulation, Mocking & Dialogs:
@@ -320,8 +320,9 @@ async function parseArgs(
 
     case 'shot': {
       const som = rest.includes('--som');
-      const targetPath = rest.find((a) => a !== '--som');
-      return { cmd: 'shot', args: { som, path: targetPath } };
+      const win = rest.includes('--window');
+      const targetPath = rest.find((a) => a !== '--som' && a !== '--window');
+      return { cmd: 'shot', args: { som, window: win, path: targetPath } };
     }
 
     case 'eval': {
