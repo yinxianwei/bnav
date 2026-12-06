@@ -14,6 +14,7 @@ export const DATA_DIR =
   process.env.BNAV_DATA_DIR || path.join(BASE_DIR, 'profile');
 export const CDP_DATA_DIR = path.join(BASE_DIR, 'cdp-profile');
 export const CDP_FILE = path.join(BASE_DIR, 'cdp-url');
+export const CDP_PID_FILE = path.join(BASE_DIR, 'cdp-pid');
 export const SHOTS_DIR = path.join(BASE_DIR, 'shots');
 export const TRACES_DIR = path.join(BASE_DIR, 'traces');
 export const BRIDGE_PORT = Number(process.env.BNAV_BRIDGE_PORT || 19223);
@@ -62,6 +63,27 @@ export function saveCdpUrl(url: string | null): void {
   }
   fs.mkdirSync(BASE_DIR, { recursive: true });
   fs.writeFileSync(CDP_FILE, url, 'utf8');
+}
+
+export function readSavedCdpPid(): number | null {
+  try {
+    if (fs.existsSync(CDP_PID_FILE)) {
+      const pid = Number(fs.readFileSync(CDP_PID_FILE, 'utf8').trim());
+      return pid > 0 ? pid : null;
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return null;
+}
+
+export function saveCdpPid(pid: number | null): void {
+  if (!pid) {
+    if (fs.existsSync(CDP_PID_FILE)) fs.unlinkSync(CDP_PID_FILE);
+    return;
+  }
+  fs.mkdirSync(BASE_DIR, { recursive: true });
+  fs.writeFileSync(CDP_PID_FILE, String(pid), 'utf8');
 }
 
 export function findChromePid(isCdp: boolean): number | null {

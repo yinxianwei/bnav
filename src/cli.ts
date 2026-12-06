@@ -10,7 +10,9 @@ import {
   CDP_DATA_DIR,
   DATA_DIR,
   normalizeCdpUrl,
+  readSavedCdpPid,
   resolveChromeExecutable,
+  saveCdpPid,
   saveCdpUrl,
   SOCKET_PATH,
 } from './config';
@@ -153,16 +155,20 @@ async function handleAttach(rest: string[]): Promise<void> {
     }
     const port = new URL(cdpUrl).port || '9222';
     fs.mkdirSync(CDP_DATA_DIR, { recursive: true });
-    const child = spawn(
-      exe,
-      [
-        `--remote-debugging-port=${port}`,
-        `--user-data-dir=${CDP_DATA_DIR}`,
-        '--no-first-run',
-      ],
-      { detached: true, stdio: 'ignore' }
-    );
+    const isMac = os.platform() === 'darwin';
+    const headless = process.env.BNAV_HEADLESS
+      ? process.env.BNAV_HEADLESS === 'true'
+      : !isMac;
+    const chromeArgs = [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${CDP_DATA_DIR}`,
+      '--no-first-run',
+      ...(headless ? ['--headless=new'] : []),
+      ...(isMac ? [] : ['--no-sandbox', '--disable-dev-shm-usage']),
+    ];
+    const child = spawn(exe, chromeArgs, { detached: true, stdio: 'ignore' });
     child.unref();
+    saveCdpPid(child.pid ?? null);
 
     const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
@@ -172,6 +178,15 @@ async function handleAttach(rest: string[]): Promise<void> {
   }
 
   if (!(await checkCdpReachable(cdpUrl))) {
+    const failedPid = readSavedCdpPid();
+    if (failedPid) {
+      try {
+        process.kill(failedPid, 'SIGTERM');
+      } catch {
+        // Ignore
+      }
+      saveCdpPid(null);
+    }
     throw new Error(
       `Cannot reach Chrome CDP at ${cdpUrl}.\nStart Chrome with --remote-debugging-port=9222 --user-data-dir="${CDP_DATA_DIR}" or run: bnav attach --launch`
     );
@@ -442,7 +457,18 @@ async function main(): Promise<void> {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ECONNREFUSED') {
         if (fs.existsSync(SOCKET_PATH)) fs.unlinkSync(SOCKET_PATH);
-        if (parsed.cmd === 'stop') saveCdpUrl(null);
+        if (parsed.cmd === 'stop') {
+          saveCdpUrl(null);
+          const launchedPid = readSavedCdpPid();
+          if (launchedPid) {
+            try {
+              process.kill(launchedPid, 'SIGTERM');
+            } catch {
+              // Ignore if already exited
+            }
+            saveCdpPid(null);
+          }
+        }
         console.log(`Daemon is not running. (base: ${BASE_DIR})`);
         return;
       }

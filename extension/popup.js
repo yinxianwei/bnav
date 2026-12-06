@@ -77,7 +77,7 @@ syncBtn.addEventListener('click', async () => {
     const res = await fetch(`http://127.0.0.1:${port}/auth/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state),
+      body: JSON.stringify({ ...state, targetUrl: tab.url }),
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || 'Import failed');

@@ -16,6 +16,8 @@ import {
   BRIDGE_PORT,
   findChromePid,
   launchBrowser,
+  readSavedCdpPid,
+  saveCdpPid,
   saveCdpUrl,
   SOCKET_PATH,
 } from './config';
@@ -58,7 +60,7 @@ async function main(): Promise<void> {
   const routes = new Map<string, RouteMock>();
   const dialog: DialogState = {
     pending: null,
-    autoMode: 'none',
+    autoMode: 'dismiss',
     oneShotAccept: false,
   };
   const wiredDialogs = new WeakSet<Page>();
@@ -147,13 +149,36 @@ async function main(): Promise<void> {
           queue = queue.then(async () => {
             try {
               const raw = await readBody(req);
-              const state: StorageStateData = JSON.parse(raw || '{}');
+              const payload = JSON.parse(raw || '{}') as StorageStateData & {
+                targetUrl?: string;
+              };
               const page = await getPage();
-              const summary = await importStorageState(context, page, state);
+              const summary = await importStorageState(context, page, payload);
+
+              if (payload.targetUrl && /^https?:/.test(payload.targetUrl)) {
+                const current = page.url();
+                const targetOrigin = new URL(payload.targetUrl).origin;
+                if (current === 'about:blank' || current.startsWith(targetOrigin)) {
+                  await page
+                    .goto(payload.targetUrl, {
+                      waitUntil: 'domcontentloaded',
+                      timeout: 15000,
+                    })
+                    .catch(() => {});
+                }
+              }
 
               const syncFile = path.join(BASE_DIR, 'last-sync.json');
               fs.mkdirSync(BASE_DIR, { recursive: true });
-              fs.writeFileSync(syncFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+              fs.writeFileSync(
+                syncFile,
+                JSON.stringify(
+                  { cookies: payload.cookies || [], origins: payload.origins || [] },
+                  null,
+                  2
+                ),
+                { mode: 0o600 }
+              );
 
               res.writeHead(200, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: true, summary, syncFile }));
@@ -191,6 +216,15 @@ async function main(): Promise<void> {
     server.close();
     if (isCdp) saveCdpUrl(null);
     await handle.close().catch(() => {});
+    const launchedPid = readSavedCdpPid();
+    if (launchedPid) {
+      try {
+        process.kill(launchedPid, 'SIGTERM');
+      } catch {
+        // Ignore if already exited
+      }
+      saveCdpPid(null);
+    }
     if (fs.existsSync(SOCKET_PATH)) {
       fs.unlinkSync(SOCKET_PATH);
     }
