@@ -19,6 +19,7 @@ import {
   readSavedCdpPid,
   saveCdpPid,
   saveCdpUrl,
+  SESSION_NAME,
   SOCKET_PATH,
 } from './config';
 import { DebugStore } from './debug';
@@ -120,6 +121,46 @@ async function main(): Promise<void> {
   let queue: Promise<void> = Promise.resolve();
   let shuttingDown = false;
   let bridgeServer: http.Server | null = null;
+  let pendingPullRes: http.ServerResponse | null = null;
+  let pendingPullTimer: NodeJS.Timeout | null = null;
+  const pendingSyncs = new Map<
+    string,
+    (data: StorageStateData | null) => void
+  >();
+
+  const isExtensionConnected = () => Boolean(pendingPullRes);
+
+  const syncSessionForUrl = async (url: string): Promise<void> => {
+    if (!pendingPullRes) return;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const res = pendingPullRes;
+    pendingPullRes = null;
+    if (pendingPullTimer) {
+      clearTimeout(pendingPullTimer);
+      pendingPullTimer = null;
+    }
+
+    const state = await new Promise<StorageStateData | null>((resolve) => {
+      const timeout = setTimeout(() => {
+        pendingSyncs.delete(id);
+        resolve(null);
+      }, 1500);
+
+      pendingSyncs.set(id, (data) => {
+        clearTimeout(timeout);
+        pendingSyncs.delete(id);
+        resolve(data);
+      });
+
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id, url }));
+    });
+
+    if (state) {
+      const page = await getPage();
+      await importStorageState(context, page, state).catch(() => {});
+    }
+  };
 
   const ensureBridge = (port = BRIDGE_PORT): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -141,7 +182,52 @@ async function main(): Promise<void> {
 
         if (req.method === 'GET' && req.url === '/ping') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true }));
+          res.end(JSON.stringify({ ok: true, connected: isExtensionConnected() }));
+          return;
+        }
+
+        if (req.method === 'GET' && req.url === '/pull') {
+          if (pendingPullRes) {
+            if (pendingPullTimer) clearTimeout(pendingPullTimer);
+            pendingPullRes.writeHead(200, { 'Content-Type': 'application/json' });
+            pendingPullRes.end(JSON.stringify({ idle: true }));
+          }
+          pendingPullRes = res;
+          pendingPullTimer = setTimeout(() => {
+            if (pendingPullRes === res) {
+              pendingPullRes = null;
+              pendingPullTimer = null;
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ idle: true }));
+            }
+          }, 25000);
+          req.on('close', () => {
+            if (pendingPullRes === res) {
+              pendingPullRes = null;
+              if (pendingPullTimer) {
+                clearTimeout(pendingPullTimer);
+                pendingPullTimer = null;
+              }
+            }
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && req.url === '/push') {
+          readBody(req)
+            .then((raw) => {
+              const payload = JSON.parse(raw || '{}') as StorageStateData & {
+                id?: string;
+              };
+              const resolver = payload.id ? pendingSyncs.get(payload.id) : undefined;
+              if (resolver) resolver(payload);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true }));
+            })
+            .catch(() => {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false }));
+            });
           return;
         }
 
@@ -208,9 +294,15 @@ async function main(): Promise<void> {
       });
     });
 
+  if (SESSION_NAME === 'default' || process.env.BNAV_BRIDGE_PORT) {
+    ensureBridge(BRIDGE_PORT).catch(() => {});
+  }
+
   const cleanupAndExit = async (code = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    if (pendingPullTimer) clearTimeout(pendingPullTimer);
+    pendingPullRes?.end();
     indicatorProc?.kill('SIGTERM');
     bridgeServer?.close();
     server.close();
@@ -281,6 +373,8 @@ async function main(): Promise<void> {
             setActivePage: (p) => {
               activePage = p;
             },
+            syncSessionForUrl,
+            isExtensionConnected,
           },
           cmd,
           args

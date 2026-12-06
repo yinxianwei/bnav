@@ -3,7 +3,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { BrowserContext, Cookie, devices, Dialog, Page } from 'playwright-core';
-import { findChromePid, SHOTS_DIR, SOCKET_PATH, TRACES_DIR } from './config';
+import {
+  findChromePid,
+  SESSION_NAME,
+  SHOTS_DIR,
+  SOCKET_PATH,
+  TRACES_DIR,
+} from './config';
 import { DebugStore, inspectElement } from './debug';
 import {
   captureSnapshot,
@@ -37,6 +43,8 @@ export interface ActionContext {
   dialog: DialogState;
   getPage: () => Promise<Page>;
   setActivePage: (page: Page) => void;
+  syncSessionForUrl?: (url: string) => Promise<void>;
+  isExtensionConnected?: () => boolean;
 }
 
 interface StoredOrigin {
@@ -113,6 +121,9 @@ export async function runAction(
   switch (cmd) {
     case 'open': {
       const url = normalizeUrl(String(args.url || ''));
+      if (/^https?:/.test(url) && ctx.syncSessionForUrl) {
+        await ctx.syncSessionForUrl(url).catch(() => {});
+      }
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await waitForStable(page);
       return captureSnapshot(await ctx.getPage());
@@ -229,7 +240,6 @@ export async function runAction(
       const target = pages[index];
       if (!target) throw new Error(`Tab index ${index} out of range (0..${pages.length - 1})`);
       ctx.setActivePage(target);
-      await target.bringToFront().catch(() => {});
       return captureSnapshot(target);
     }
 
@@ -437,7 +447,9 @@ export async function runAction(
       const title = await page.title().catch(() => '');
       return [
         `Status: running (${mode})`,
+        `Session: ${SESSION_NAME}`,
         `Socket: ${SOCKET_PATH}`,
+        `Extension: ${ctx.isExtensionConnected?.() ? 'connected' : 'not connected'}`,
         `Tabs: ${tabs}`,
         `Routes: ${ctx.routes.size}`,
         `Dialog: ${ctx.dialog.autoMode}${ctx.dialog.pending ? ' (pending)' : ''}`,

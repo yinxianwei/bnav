@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './session-env';
 import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import http from 'http';
@@ -60,8 +61,12 @@ Developer Debug & Diagnostics:
   bnav inspect <ref>                      Inspect DOM attrs, rect & styles
   bnav trace <start|stop> [path]          Record Playwright Trace (.zip)
   bnav status                             Show daemon status and active tab
+  bnav sessions                           List active bnav sessions
   bnav doctor                             Check browser & environment readiness
-  bnav stop                               Close browser/detach & stop daemon`;
+  bnav stop                               Close browser/detach & stop daemon
+
+Global Options:
+  --session <name>                        Isolate daemon, socket & browser profile`;
 
 function requestSocket(payload: Record<string, unknown>): Promise<RpcResponse> {
   return new Promise((resolve, reject) => {
@@ -250,9 +255,41 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
+function stripGlobalFlags(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--session' && i + 1 < argv.length) {
+      i++;
+      continue;
+    }
+    if (argv[i].startsWith('--session=')) continue;
+    out.push(argv[i]);
+  }
+  return out;
+}
+
+function listSessions(): void {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
+  const prefix = `bnav-${uid}`;
+  const files = fs
+    .readdirSync(os.tmpdir())
+    .filter((f) => f.startsWith(prefix) && f.endsWith('.sock'));
+  if (!files.length) {
+    console.log('(no active sessions)');
+    return;
+  }
+  const lines = files.map((f) => {
+    const rest = f.slice(prefix.length, -'.sock'.length);
+    const name = rest.startsWith('-') ? rest.slice(1) : 'default';
+    return `${name} (${path.join(os.tmpdir(), f)})`;
+  });
+  console.log(lines.join('\n'));
+}
+
 async function parseArgs(
-  argv: string[]
+  rawArgv: string[]
 ): Promise<{ cmd: string; args: Record<string, unknown> } | null> {
+  const argv = stripGlobalFlags(rawArgv);
   const [sub, ...rest] = argv;
   if (!sub || sub === '-h' || sub === '--help' || sub === 'help') {
     console.log(HELP);
@@ -262,6 +299,10 @@ async function parseArgs(
   switch (sub) {
     case 'doctor':
       runDoctor();
+      return null;
+
+    case 'sessions':
+      listSessions();
       return null;
 
     case 'attach':

@@ -1,10 +1,13 @@
 {
   "manifest_version": 3,
   "name": "bnav Auth Sync",
-  "version": "0.1.0",
-  "description": "Sync current site cookies & localStorage from your Chrome session to bnav.",
-  "permissions": ["cookies", "activeTab", "scripting", "downloads"],
+  "version": "0.2.0",
+  "description": "Automatically sync live cookies & localStorage from your Chrome session to bnav.",
+  "permissions": ["cookies", "activeTab", "tabs", "scripting", "downloads", "alarms"],
   "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "bnav Auth Sync"

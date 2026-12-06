@@ -74,9 +74,19 @@ bnav logs [--clear]             # 查看页面 console 输出、未捕获异常�
 bnav net [--failed] [--clear] [--body n]  # 查看网络请求或第 n 条响应体
 bnav inspect <ref>              # 查看元素属性、坐标尺寸、计算样式与 outerHTML
 bnav trace <start|stop> [out]   # 录制 Playwright Trace (.zip)，用 show-trace 查看
-bnav status                     # 查看 Daemon 状态、模式与当前标签页
+bnav status                     # 查看 Daemon 状态、模式、扩展连接状态与当前标签页
+bnav sessions                   # 列出当前所有活跃 session
 bnav doctor                     # 检查本机或 Ubuntu 浏览器/字体/xvfb 环境
 bnav stop                       # 关闭浏览器/断开 CDP 并退出常驻 Daemon
+```
+
+### 多 Session 隔离（多 Agent 并行）
+```bash
+bnav --session agent-a open https://example.com
+bnav --session agent-b open https://news.ycombinator.com
+bnav sessions                   # 查看两个完全隔离的 Daemon/Socket/Profile
+bnav --session agent-a stop
+bnav --session agent-b stop
 ```
 
 ## 环境变量
@@ -90,6 +100,7 @@ bnav stop                       # 关闭浏览器/断开 CDP 并退出常驻 Dae
 | `BNAV_SOCKET` | Unix Domain Socket 路径 | `/tmp/bnav-<uid>.sock` |
 | `BNAV_BRIDGE_PORT` | Chrome 扩展桥接 HTTP 端口 | `19223` |
 | `BNAV_INDICATOR` | macOS 有头模式启用系统原生窗口共享标识 (`true` / `false`) | macOS 有头默认 `true` |
+| `BNAV_SESSION` | 多会话隔离名称（等价于 `--session <name>`） | `default` |
 
 ## License
 

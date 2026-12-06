@@ -6,15 +6,36 @@ import { BrowserContext, chromium } from 'playwright-core';
 
 const uid = typeof process.getuid === 'function' ? process.getuid() : 'user';
 
+export const SESSION_NAME = (process.env.BNAV_SESSION || 'default').replace(
+  /[^a-zA-Z0-9_-]/g,
+  '_'
+);
+const isDefault = SESSION_NAME === 'default';
+
 export const SOCKET_PATH =
-  process.env.BNAV_SOCKET || path.join(os.tmpdir(), `bnav-${uid}.sock`);
+  process.env.BNAV_SOCKET ||
+  path.join(
+    os.tmpdir(),
+    isDefault ? `bnav-${uid}.sock` : `bnav-${uid}-${SESSION_NAME}.sock`
+  );
 export const BASE_DIR =
   process.env.BNAV_HOME || path.join(os.homedir(), '.bnav');
 export const DATA_DIR =
-  process.env.BNAV_DATA_DIR || path.join(BASE_DIR, 'profile');
-export const CDP_DATA_DIR = path.join(BASE_DIR, 'cdp-profile');
-export const CDP_FILE = path.join(BASE_DIR, 'cdp-url');
-export const CDP_PID_FILE = path.join(BASE_DIR, 'cdp-pid');
+  process.env.BNAV_DATA_DIR ||
+  (isDefault
+    ? path.join(BASE_DIR, 'profile')
+    : path.join(BASE_DIR, 'profiles', SESSION_NAME));
+export const CDP_DATA_DIR = isDefault
+  ? path.join(BASE_DIR, 'cdp-profile')
+  : path.join(BASE_DIR, 'cdp-profiles', SESSION_NAME);
+export const CDP_FILE = path.join(
+  BASE_DIR,
+  isDefault ? 'cdp-url' : `cdp-url-${SESSION_NAME}`
+);
+export const CDP_PID_FILE = path.join(
+  BASE_DIR,
+  isDefault ? 'cdp-pid' : `cdp-pid-${SESSION_NAME}`
+);
 export const SHOTS_DIR = path.join(BASE_DIR, 'shots');
 export const TRACES_DIR = path.join(BASE_DIR, 'traces');
 export const BRIDGE_PORT = Number(process.env.BNAV_BRIDGE_PORT || 19223);
@@ -99,7 +120,10 @@ export function findChromePid(isCdp: boolean): number | null {
     }
     if (isCdp) {
       for (const line of out.split('\n')) {
-        if (line.includes('Google Chrome.app/Contents/MacOS/Google Chrome') && !line.includes('--type=')) {
+        if (
+          line.includes('Google Chrome.app/Contents/MacOS/Google Chrome') &&
+          !line.includes('--type=')
+        ) {
           const pid = Number(line.trim().split(/\s+/, 1)[0]);
           if (pid > 0) return pid;
         }
