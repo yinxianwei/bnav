@@ -44,7 +44,7 @@ export interface ActionContext {
   getPage: () => Promise<Page>;
   setActivePage: (page: Page) => void;
   syncSessionForUrl?: (url: string) => Promise<void>;
-  isExtensionConnected?: () => boolean;
+  isExtensionConnected?: () => Promise<boolean> | boolean;
 }
 
 interface StoredOrigin {
@@ -445,11 +445,14 @@ export async function runAction(
       const mode = ctx.isCdp ? `cdp (${ctx.cdpUrl})` : ctx.headless ? 'headless' : 'headed';
       const tabs = ctx.context.pages().filter((p) => !p.isClosed()).length;
       const title = await page.title().catch(() => '');
+      const extConnected = ctx.isExtensionConnected
+        ? await ctx.isExtensionConnected()
+        : false;
       return [
         `Status: running (${mode})`,
         `Session: ${SESSION_NAME}`,
         `Socket: ${SOCKET_PATH}`,
-        `Extension: ${ctx.isExtensionConnected?.() ? 'connected' : 'not connected'}`,
+        `Extension: ${extConnected ? 'connected' : 'not connected'}`,
         `Tabs: ${tabs}`,
         `Routes: ${ctx.routes.size}`,
         `Dialog: ${ctx.dialog.autoMode}${ctx.dialog.pending ? ' (pending)' : ''}`,

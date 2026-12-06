@@ -128,10 +128,24 @@ async function main(): Promise<void> {
     (data: StorageStateData | null) => void
   >();
 
-  const isExtensionConnected = () => Boolean(pendingPullRes);
+  const isExtensionConnected = async (): Promise<boolean> => {
+    if (bridgeServer) return Boolean(pendingPullRes);
+    try {
+      const r = await fetch(`http://127.0.0.1:${BRIDGE_PORT}/ping`, {
+        signal: AbortSignal.timeout(500),
+      });
+      if (!r.ok) return false;
+      const data = (await r.json()) as { connected?: boolean };
+      return Boolean(data.connected);
+    } catch {
+      return false;
+    }
+  };
 
-  const syncSessionForUrl = async (url: string): Promise<void> => {
-    if (!pendingPullRes) return;
+  const pullStateFromExtension = async (
+    url: string
+  ): Promise<StorageStateData | null> => {
+    if (!pendingPullRes) return null;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const res = pendingPullRes;
     pendingPullRes = null;
@@ -144,7 +158,7 @@ async function main(): Promise<void> {
       const timeout = setTimeout(() => {
         pendingSyncs.delete(id);
         resolve(null);
-      }, 1500);
+      }, 5000);
 
       pendingSyncs.set(id, (data) => {
         clearTimeout(timeout);
@@ -157,6 +171,44 @@ async function main(): Promise<void> {
     });
 
     if (state) {
+      const syncFile = path.join(BASE_DIR, 'last-sync.json');
+      fs.mkdirSync(BASE_DIR, { recursive: true });
+      fs.writeFileSync(
+        syncFile,
+        JSON.stringify(
+          { cookies: state.cookies || [], origins: state.origins || [] },
+          null,
+          2
+        ),
+        { mode: 0o600 }
+      );
+    }
+
+    return state;
+  };
+
+  const syncSessionForUrl = async (url: string): Promise<void> => {
+    let state: StorageStateData | null = null;
+    if (bridgeServer) {
+      state = await pullStateFromExtension(url);
+    } else {
+      try {
+        const r = await fetch(`http://127.0.0.1:${BRIDGE_PORT}/request-sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+          signal: AbortSignal.timeout(5500),
+        });
+        if (r.ok) {
+          const data = (await r.json()) as { ok?: boolean; state?: StorageStateData | null };
+          state = data.state ?? null;
+        }
+      } catch {
+        state = null;
+      }
+    }
+
+    if (state && (state.cookies?.length || state.origins?.length)) {
       const page = await getPage();
       await importStorageState(context, page, state).catch(() => {});
     }
@@ -182,7 +234,22 @@ async function main(): Promise<void> {
 
         if (req.method === 'GET' && req.url === '/ping') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: true, connected: isExtensionConnected() }));
+          res.end(JSON.stringify({ ok: true, connected: Boolean(pendingPullRes) }));
+          return;
+        }
+
+        if (req.method === 'POST' && req.url === '/request-sync') {
+          readBody(req)
+            .then(async (raw) => {
+              const { url } = JSON.parse(raw || '{}') as { url?: string };
+              const state = url ? await pullStateFromExtension(url) : null;
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, state }));
+            })
+            .catch(() => {
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, state: null }));
+            });
           return;
         }
 
@@ -294,9 +361,7 @@ async function main(): Promise<void> {
       });
     });
 
-  if (SESSION_NAME === 'default' || process.env.BNAV_BRIDGE_PORT) {
-    ensureBridge(BRIDGE_PORT).catch(() => {});
-  }
+  ensureBridge(BRIDGE_PORT).catch(() => {});
 
   const cleanupAndExit = async (code = 0) => {
     if (shuttingDown) return;

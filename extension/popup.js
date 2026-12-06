@@ -1,8 +1,19 @@
 const originEl = document.getElementById('origin');
 const statusEl = document.getElementById('status');
 const portInput = document.getElementById('port');
+const allowlistInput = document.getElementById('allowlist');
 const syncBtn = document.getElementById('syncBtn');
 const downloadBtn = document.getElementById('downloadBtn');
+
+chrome.storage?.local?.get({ allowlist: '*' }, (res) => {
+  if (allowlistInput && res?.allowlist) allowlistInput.value = res.allowlist;
+});
+
+allowlistInput?.addEventListener('change', () => {
+  const val = allowlistInput.value.trim() || '*';
+  allowlistInput.value = val;
+  chrome.storage?.local?.set({ allowlist: val });
+});
 
 function mapSameSite(val) {
   if (val === 'no_restriction') return 'None';

@@ -7,6 +7,28 @@ function mapSameSite(val) {
   return 'Lax';
 }
 
+async function isOriginAllowed(targetUrl) {
+  try {
+    const { allowlist } = await chrome.storage.local.get({ allowlist: '*' });
+    const raw = (allowlist || '*').trim();
+    if (!raw || raw === '*') return true;
+    const hostname = new URL(targetUrl).hostname.toLowerCase();
+    const patterns = raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return patterns.some((p) => {
+      if (p.startsWith('*.')) {
+        const suffix = p.slice(1);
+        return hostname === p.slice(2) || hostname.endsWith(suffix);
+      }
+      return hostname === p || hostname.endsWith(`.${p}`);
+    });
+  } catch {
+    return true;
+  }
+}
+
 async function collectForUrl(targetUrl) {
   const url = new URL(targetUrl);
   const rawCookies = await chrome.cookies.getAll({ url: targetUrl });
@@ -58,15 +80,21 @@ async function pollLoop() {
         if (!res.ok) throw new Error('Bridge not ready');
         const msg = await res.json();
         if (msg?.id && msg?.url) {
-          const state = await collectForUrl(msg.url);
+          let payload;
+          if (await isOriginAllowed(msg.url)) {
+            const state = await collectForUrl(msg.url);
+            payload = { id: msg.id, ...state };
+          } else {
+            payload = { id: msg.id, cookies: [], origins: [], blocked: true };
+          }
           await fetch(`${BRIDGE_URL}/push`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: msg.id, ...state }),
+            body: JSON.stringify(payload),
           });
         }
       } catch {
-        await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 2000));
       }
     }
   } finally {
@@ -74,15 +102,16 @@ async function pollLoop() {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+function ensureAlarmAndPoll() {
   chrome.alarms.create('bnav-keepalive', { periodInMinutes: 1 });
   void pollLoop();
-});
+}
 
-chrome.runtime.onStartup.addListener(() => {
-  chrome.alarms.create('bnav-keepalive', { periodInMinutes: 1 });
-  void pollLoop();
-});
+chrome.runtime.onInstalled.addListener(ensureAlarmAndPoll);
+chrome.runtime.onStartup.addListener(ensureAlarmAndPoll);
+chrome.tabs.onActivated.addListener(() => void pollLoop());
+chrome.tabs.onUpdated.addListener(() => void pollLoop());
+chrome.windows.onFocusChanged.addListener(() => void pollLoop());
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'bnav-keepalive') {
@@ -90,4 +119,4 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
-void pollLoop();
+ensureAlarmAndPoll();
