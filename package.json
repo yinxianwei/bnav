@@ -30,6 +30,14 @@
     "devtools"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yinxianwei/bnav.git"
+  },
+  "homepage": "https://github.com/yinxianwei/bnav#readme",
+  "bugs": {
+    "url": "https://github.com/yinxianwei/bnav/issues"
+  },
   "dependencies": {
     "playwright-core": "^1.50.0"
   },
