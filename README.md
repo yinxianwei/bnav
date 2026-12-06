@@ -1,16 +1,19 @@
 # bnav (Browser Navigator)
 
-极简、跨平台的浏览器控制 CLI + 常驻 Daemon（TypeScript + `playwright-core` + Unix Domain Socket），兼顾 **AI Agent 自动化** 与 **开发者本地/服务器 Debug**。
+English | [中文](./README.zh-CN.md)
 
-## 特性
+A minimal, cross-platform browser control CLI & resident daemon (`TypeScript` + `playwright-core` + Unix Domain Socket), built for both **AI Agent automation** and **developer debugging**.
 
-- **极简架构**：仅依赖 `playwright-core`，无重型框架，Unix Socket 常驻 Daemon 毫秒级响应。
-- **双端一致**：macOS 默认复用原生 ARM64 Chrome（有头模式），Ubuntu 默认 `--headless=new`。
-- **完整感知**：支持主文档、**open Shadow DOM** 与 **同源 `iframe`**（`[f1:e1]`）扫描与 Set-of-Mark (`shot --som`) 编号截图。
-- **日常 Chrome 登录态同步**：内置 `extension/`（Chrome MV3 扩展）+ `bnav bridge`，一键将主力 Chrome 的 Cookie 与 `localStorage` 同步到 `bnav` 或导出至 Ubuntu。
-- **开发者调试套件**：内置 `logs`（Console/PageError）、`net`（请求/失败过滤）、`inspect`（DOM/样式诊断）与 `trace`（Playwright Trace 录制）。
+## Features
 
-## 安装与构建
+- **Minimal Architecture**: `playwright-core` as the only runtime dependency, millisecond-level responses via a persistent Unix Domain Socket daemon.
+- **Cross-Platform**: Default headless mode (`--headless=new`) on macOS & Linux for zero focus stealing; on-demand `--headed` mode on macOS with automatic focus restoration and optional native ScreenCaptureKit window sharing indicator & full-window screenshots (`shot --window`).
+- **Deep DOM Perception**: Scans main document, **open Shadow DOM**, and **same-origin `iframe`s** (`[f1:e1]`), with Set-of-Mark (`shot --som`) numbered overlay screenshots.
+- **Live Chrome Session Sync**: Includes an MV3 Chrome extension (`extension/`) that syncs cookies & `localStorage` from your daily Chrome on demand when `bnav open <url>` runs (with configurable domain/`host:port` allowlist).
+- **Multi-Session Isolation**: `--session <name>` isolates daemons, sockets, and browser profiles for parallel agents.
+- **Developer Debug Suite**: Built-in `logs` (console/errors), `net` (requests & `--body` inspection), `route` (network mocking), `emulate` (viewport/device/color-scheme), `inspect` (DOM/styles), and `trace` (Playwright Trace `.zip`).
+
+## Installation
 
 ```bash
 npm install
@@ -18,7 +21,7 @@ npm run build
 npm link
 ```
 
-### Ubuntu 服务器一次性初始化
+### Ubuntu Server One-Time Setup
 
 ```bash
 sudo apt-get update && sudo apt-get install -y xvfb fonts-noto-cjk
@@ -26,81 +29,81 @@ npx playwright-core install chromium
 npx playwright-core install-deps chromium
 ```
 
-## 命令速查
+## CLI Reference
 
-### 导航与交互
+### Navigation & Interaction
 ```bash
-bnav open <url>                         # 打开页面并返回视口可交互节点
-bnav snap [--text] [--all]              # 返回视口节点（--all 扫描整页，--text 附带正文）
-bnav click <ref|x y> [--accept-dialog]  # 点击节点（e1/f1:e2）或坐标，可选自动确认弹窗
-bnav fill <ref> <text>                  # 清空并输入文本
-bnav select <ref> <value>               # 选择下拉框选项
-bnav hover <ref>                        # 悬停元素
-bnav upload <ref> <file>                # 上传文件
-bnav press <key>                        # 发送按键（Enter, Escape, Tab 等）
-bnav back                               # 后退一页
-bnav scroll <up|down>                   # 滚动一屏并返回新 snapshot
-bnav wait <ms|text|css:sel>             # 等待毫秒、文本或 CSS 选择器出现
-bnav tabs                               # 列出所有打开的标签页
-bnav tab <index>                        # 切换到指定标签页
-bnav shot [--som] [--window] [path]      # 截图（--som 叠加编号框，--window 截完整 macOS 窗口）
-bnav eval <js|->                        # 执行 JS 并输出 JSON（'-' 从 stdin 读取）
+bnav open <url>                         # Open URL and print viewport interactive refs
+bnav snap [--text] [--all]              # Scan viewport (--all for full page, --text for body text)
+bnav click <ref|x y> [--accept-dialog]  # Click ref (e1/f1:e2) or (x, y) coords
+bnav fill <ref> <text>                  # Clear and fill input
+bnav select <ref> <value>               # Select dropdown option
+bnav hover <ref>                        # Hover element
+bnav upload <ref> <file>                # Upload file to <input type="file">
+bnav press <key>                        # Press key (Enter, Escape, Tab, etc.)
+bnav back                               # Navigate back
+bnav scroll <up|down>                   # Scroll one screen and return new snapshot
+bnav wait <ms|text|css:sel>             # Wait for delay, text, or CSS selector
+bnav tabs                               # List open tabs
+bnav tab <index>                        # Switch active tab
+bnav shot [--som] [--window] [path]     # Screenshot (--som refs, --window full macOS window)
+bnav eval <js|->                        # Evaluate JS and print JSON ('-' reads from stdin)
 ```
 
-### CDP 接管、接口 Mock、设备模拟与弹窗
+### CDP Attach, Mocking, Emulation & Dialogs
 ```bash
-bnav attach [url|port] [--launch]       # 一等接管 CDP Chrome（--launch 自动拉起调试实例）
-bnav route <pattern> --body <json|@f>   # 接口 Mock（--status 200 --type application/json）
-bnav route list | clear [pattern]       # 查看或清除路由 Mock
+bnav attach [url|port] [--launch]       # Attach to CDP Chrome (--launch spawns isolated Chrome)
+bnav route <pattern> --body <json|@f>   # Mock response (--status 200 --type application/json)
+bnav route list | clear [pattern]       # List or clear active route mocks
 bnav emulate [--viewport WxH] [--device "iPhone 15"] [--color-scheme dark|light]
-bnav dialog <accept|dismiss|auto|status> [text]  # 处理 alert/confirm/prompt 弹窗
+bnav dialog <accept|dismiss|auto|status> [text]  # Handle alert/confirm/prompt dialogs
 ```
 
-### 登录态与 Chrome 扩展同步
+### Auth & Chrome Extension Sync
 ```bash
-bnav auth export <file>       # 导出 storageState（Cookie + LocalStorage）
-bnav auth import <file>       # 导入 storageState（Ubuntu 复用 Mac 登录态）
-bnav bridge [--port 19223]    # 开启本地桥接服务供 Chrome 扩展一键同步
+bnav auth export <file>                 # Export storageState (Cookies + LocalStorage)
+bnav auth import <file>                 # Import storageState (e.g. Mac -> Ubuntu)
+bnav bridge [--port 19223]              # Ensure localhost bridge for Chrome extension
 ```
 
-**安装 Chrome 同步扩展：**
-1. 打开 Chrome 访问 `chrome://extensions`，开启右上角 **开发者模式**。
-2. 点击 **加载已解压的扩展程序**，选择本项目的 `extension/` 目录。
-3. 终端运行 `bnav bridge`，在任意已登录网页点击扩展图标 → **Sync to bnav**（或 **Download auth.json** 传给 Ubuntu）。
+**Install the Chrome Sync Extension:**
+1. Open `chrome://extensions` in Chrome and enable **Developer mode**.
+2. Click **Load unpacked** and select the `extension/` directory.
+3. Once loaded, `bnav open <url>` automatically pulls live cookies & `localStorage` from your running Chrome (use the extension popup **Allowlist** to restrict domains or `host:port`, e.g. `localhost:7807`).
 
-### 开发者 Debug 与诊断
+### Developer Debug & Diagnostics
 ```bash
-bnav logs [--clear]             # 查看页面 console 输出、未捕获异常与失败请求
-bnav net [--failed] [--clear] [--body n]  # 查看网络请求或第 n 条响应体
-bnav inspect <ref>              # 查看元素属性、坐标尺寸、计算样式与 outerHTML
-bnav trace <start|stop> [out]   # 录制 Playwright Trace (.zip)，用 show-trace 查看
-bnav status                     # 查看 Daemon 状态、模式、扩展连接状态与当前标签页
-bnav sessions                   # 列出当前所有活跃 session
-bnav doctor                     # 检查本机或 Ubuntu 浏览器/字体/xvfb 环境
-bnav stop                       # 关闭浏览器/断开 CDP 并退出常驻 Daemon
+bnav logs [--clear]                       # Console logs, page errors & failed requests
+bnav net [--failed] [--clear] [--body n]  # Network requests or #n response body
+bnav inspect <ref>                        # Element attributes, rect, computed styles & outerHTML
+bnav trace <start|stop> [out]             # Record Playwright Trace (.zip) for show-trace
+bnav status                               # Daemon status, session, extension & active tab
+bnav sessions                             # List active isolated sessions
+bnav doctor                               # Check browser, fonts & xvfb readiness
+bnav stop                                 # Close browser / detach CDP & stop daemon
 ```
 
-### 多 Session 隔离（多 Agent 并行）
+### Multi-Session Isolation (Parallel Agents)
 ```bash
 bnav --session agent-a open https://example.com
 bnav --session agent-b open https://news.ycombinator.com
-bnav sessions                   # 查看两个完全隔离的 Daemon/Socket/Profile
+bnav sessions
 bnav --session agent-a stop
 bnav --session agent-b stop
 ```
 
-## 环境变量
+## Environment Variables
 
-| 变量 | 说明 | 默认值 |
+| Variable | Description | Default |
 | --- | --- | --- |
-| `BNAV_HEADLESS` | 是否无头运行 (`true` / `false`) | 默认 `true`（传 `--headed` 可打开有头窗口） |
-| `BNAV_CDP_URL` | 接管已打开的 Chrome（如 `http://127.0.0.1:9222`） | 未设置（使用持久化 Context） |
-| `BNAV_CHROME_PATH` | 自定义 Chrome/Chromium 可执行文件路径 | macOS 自动探测系统 Chrome |
-| `BNAV_DATA_DIR` | 持久化浏览器配置目录 | `~/.bnav/profile` |
-| `BNAV_SOCKET` | Unix Domain Socket 路径 | `/tmp/bnav-<uid>.sock` |
-| `BNAV_BRIDGE_PORT` | Chrome 扩展桥接 HTTP 端口 | `19223` |
-| `BNAV_INDICATOR` | macOS 有头模式启用系统原生窗口共享标识 (`true` / `false`) | macOS 有头默认 `true` |
-| `BNAV_SESSION` | 多会话隔离名称（等价于 `--session <name>`） | `default` |
+| `BNAV_HEADLESS` | Run headless (`true` / `false`) | `true` (pass `--headed` for visible window) |
+| `BNAV_CDP_URL` | Attach to an existing CDP Chrome (e.g. `http://127.0.0.1:9222`) | Unset (persistent context) |
+| `BNAV_CHROME_PATH` | Custom Chrome/Chromium executable path | Auto-detected on macOS |
+| `BNAV_DATA_DIR` | Persistent browser profile directory | `~/.bnav/profile` |
+| `BNAV_SOCKET` | Unix Domain Socket path | `/tmp/bnav-<uid>.sock` |
+| `BNAV_BRIDGE_PORT` | Local HTTP bridge port for Chrome extension | `19223` |
+| `BNAV_INDICATOR` | Enable macOS ScreenCaptureKit indicator in headed mode (`true` / `false`) | `true` (macOS headed) |
+| `BNAV_SESSION` | Isolated session name (same as `--session <name>`) | `default` |
 
 ## License
 

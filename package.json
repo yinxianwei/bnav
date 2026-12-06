@@ -11,6 +11,7 @@
     "extension",
     "SKILL.md",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "engines": {
