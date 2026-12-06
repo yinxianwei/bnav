@@ -4,8 +4,21 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import { Page } from 'playwright-core';
-import { importStorageState, runAction, StorageStateData } from './actions';
-import { BASE_DIR, BRIDGE_PORT, DATA_DIR, launchBrowser, SOCKET_PATH } from './config';
+import {
+  DialogState,
+  importStorageState,
+  RouteMock,
+  runAction,
+  StorageStateData,
+} from './actions';
+import {
+  BASE_DIR,
+  BRIDGE_PORT,
+  DATA_DIR,
+  launchBrowser,
+  saveCdpUrl,
+  SOCKET_PATH,
+} from './config';
 import { DebugStore } from './debug';
 
 function findChromePidForDataDir(dataDir: string): number | null {
@@ -55,14 +68,41 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 
 async function main(): Promise<void> {
   const handle = await launchBrowser();
-  const { context, isCdp, headless } = handle;
+  const { context, isCdp, headless, cdpUrl } = handle;
   const debug = new DebugStore();
+  const routes = new Map<string, RouteMock>();
+  const dialog: DialogState = {
+    pending: null,
+    autoMode: 'none',
+    oneShotAccept: false,
+  };
+  const wiredDialogs = new WeakSet<Page>();
 
   let activePage: Page | null = context.pages()[0] || (await context.newPage());
   const indicatorProc = startMacIndicator(isCdp, headless);
 
   const attachPageListeners = (page: Page) => {
     debug.attachPage(page);
+    if (!wiredDialogs.has(page)) {
+      wiredDialogs.add(page);
+      page.on('dialog', async (d) => {
+        debug.pushLog('DIALOG', `${d.type()}: ${d.message()}`);
+        if (dialog.oneShotAccept) {
+          dialog.oneShotAccept = false;
+          await d.accept().catch(() => {});
+          return;
+        }
+        if (dialog.autoMode === 'accept') {
+          await d.accept(dialog.autoText).catch(() => {});
+          return;
+        }
+        if (dialog.autoMode === 'dismiss') {
+          await d.dismiss().catch(() => {});
+          return;
+        }
+        dialog.pending = d;
+      });
+    }
     page.on('close', () => {
       if (activePage === page) {
         const remaining = context.pages().filter((p) => !p.isClosed());
@@ -164,6 +204,7 @@ async function main(): Promise<void> {
     indicatorProc?.kill('SIGTERM');
     bridgeServer?.close();
     server.close();
+    if (isCdp) saveCdpUrl(null);
     await handle.close().catch(() => {});
     if (fs.existsSync(SOCKET_PATH)) {
       fs.unlinkSync(SOCKET_PATH);
@@ -213,7 +254,10 @@ async function main(): Promise<void> {
             context,
             isCdp,
             headless,
+            cdpUrl,
             debug,
+            routes,
+            dialog,
             getPage,
             setActivePage: (p) => {
               activePage = p;

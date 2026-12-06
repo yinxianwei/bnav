@@ -35,10 +35,11 @@ export function resolveRefLocator(page: Page, ref: string): Locator {
 async function scanFrame(
   frame: Frame,
   prefix: string,
-  selector: string
+  selector: string,
+  scanAll = false
 ): Promise<string[]> {
   return frame.evaluate(
-    ({ sel, refPrefix }) => {
+    ({ sel, refPrefix, all }) => {
       const clearRefs = (root: Document | ShadowRoot) => {
         root
           .querySelectorAll('[data-bnav-ref]')
@@ -70,15 +71,18 @@ async function scanFrame(
       for (const el of collected) {
         const rect = el.getBoundingClientRect();
         const style = window.getComputedStyle(el);
+        const outOfViewport =
+          !all &&
+          (rect.bottom < 0 ||
+            rect.top > window.innerHeight ||
+            rect.right < 0 ||
+            rect.left > window.innerWidth);
         if (
           rect.width === 0 ||
           rect.height === 0 ||
           style.visibility === 'hidden' ||
           style.display === 'none' ||
-          rect.bottom < 0 ||
-          rect.top > window.innerHeight ||
-          rect.right < 0 ||
-          rect.left > window.innerWidth ||
+          outOfViewport ||
           el.closest('[inert], [aria-hidden="true"]')
         ) {
           continue;
@@ -138,23 +142,33 @@ async function scanFrame(
 
       return lines;
     },
-    { sel: selector, refPrefix: prefix }
+    { sel: selector, refPrefix: prefix, all: scanAll }
   );
 }
 
+export interface SnapshotOptions {
+  text?: boolean;
+  all?: boolean;
+}
+
 /**
- * Scan visible interactive elements in the current viewport (including Shadow DOM
- * and visible child iframes), tag them with `data-bnav-ref`, and return compact text.
+ * Scan visible interactive elements in the current viewport (or entire page with `all: true`),
+ * including Shadow DOM and visible child iframes, tag them with `data-bnav-ref`, and return compact text.
  */
 export async function captureSnapshot(
   page: Page,
-  includeText = false
+  options: SnapshotOptions | boolean = false
 ): Promise<string> {
+  const opts: SnapshotOptions =
+    typeof options === 'boolean' ? { text: options } : options;
+  const includeText = Boolean(opts.text);
+  const scanAll = Boolean(opts.all);
+
   const mainFrame = page.mainFrame();
   const frames = page.frames();
   const allLines: string[] = [];
 
-  const mainLines = await scanFrame(mainFrame, '', INTERACTIVE_SELECTOR);
+  const mainLines = await scanFrame(mainFrame, '', INTERACTIVE_SELECTOR, scanAll);
   allLines.push(...mainLines);
 
   for (let i = 0; i < frames.length; i++) {
@@ -164,7 +178,7 @@ export async function captureSnapshot(
       const frameEl = await frame.frameElement();
       const box = await frameEl.boundingBox();
       if (!box || box.width === 0 || box.height === 0) continue;
-      const frameLines = await scanFrame(frame, `f${i}`, INTERACTIVE_SELECTOR);
+      const frameLines = await scanFrame(frame, `f${i}`, INTERACTIVE_SELECTOR, scanAll);
       if (frameLines.length) {
         allLines.push(`-- iframe f${i} (${frame.url().slice(0, 80)}) --`);
         allLines.push(...frameLines);

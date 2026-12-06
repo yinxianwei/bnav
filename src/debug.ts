@@ -14,9 +14,25 @@ interface NetEntry {
   type: string;
   url: string;
   failed: boolean;
+  body?: string;
 }
 
 const MAX_BUFFER = 200;
+const MAX_BODY_CHARS = 256 * 1024;
+
+function isTextLike(contentType: string, resourceType: string): boolean {
+  const ct = contentType.toLowerCase();
+  if (
+    ct.includes('json') ||
+    ct.includes('text/') ||
+    ct.includes('xml') ||
+    ct.includes('javascript') ||
+    ct.includes('x-www-form-urlencoded')
+  ) {
+    return true;
+  }
+  return !ct && (resourceType === 'xhr' || resourceType === 'fetch');
+}
 
 export class DebugStore {
   private logs: LogEntry[] = [];
@@ -39,14 +55,29 @@ export class DebugStore {
     page.on('response', (res) => {
       const req = res.request();
       const status = res.status();
-      this.pushNet({
+      const resourceType = req.resourceType();
+      const entry: NetEntry = {
         ts: new Date().toISOString().slice(11, 23),
         method: req.method(),
         status: String(status),
-        type: req.resourceType(),
+        type: resourceType,
         url: res.url(),
         failed: status >= 400,
-      });
+      };
+      this.pushNet(entry);
+
+      const contentType = res.headers()['content-type'] || '';
+      if (status !== 204 && isTextLike(contentType, resourceType)) {
+        res
+          .text()
+          .then((txt) => {
+            entry.body =
+              txt.length > MAX_BODY_CHARS
+                ? `${txt.slice(0, MAX_BODY_CHARS)}\n... (truncated)`
+                : txt;
+          })
+          .catch(() => {});
+      }
     });
 
     page.on('requestfailed', (req) => {
@@ -63,7 +94,7 @@ export class DebugStore {
     });
   }
 
-  private pushLog(level: string, text: string): void {
+  public pushLog(level: string, text: string): void {
     this.logs.push({
       ts: new Date().toISOString().slice(11, 23),
       level,
@@ -86,18 +117,39 @@ export class DebugStore {
   }
 
   getNetwork(failedOnly = false, clear = false): string {
-    const items = failedOnly
-      ? this.network.filter((n) => n.failed)
-      : this.network;
-    const out = items.length
-      ? items
-          .map((n) => `[${n.ts}] ${n.status} ${n.method} (${n.type}) ${n.url}`)
+    const indexed = this.network
+      .map((n, idx) => ({ n, idx }))
+      .filter(({ n }) => !failedOnly || n.failed);
+    const out = indexed.length
+      ? indexed
+          .map(
+            ({ n, idx }) =>
+              `[#${idx}] [${n.ts}] ${n.status} ${n.method} (${n.type}) ${n.url}`
+          )
           .join('\n')
       : failedOnly
         ? '(no failed network requests)'
         : '(no network requests recorded)';
     if (clear) this.network = [];
     return out;
+  }
+
+  getNetworkBody(index: number): string {
+    const entry = this.network[index];
+    if (!entry) {
+      throw new Error(
+        `Network entry #${index} not found (0..${Math.max(0, this.network.length - 1)})`
+      );
+    }
+    if (entry.body === undefined) {
+      return `[#${index}] ${entry.method} ${entry.url}\n(no text/JSON response body cached)`;
+    }
+    try {
+      const parsed = JSON.parse(entry.body);
+      return JSON.stringify(parsed, null, 2);
+    } catch {
+      return entry.body;
+    }
   }
 }
 

@@ -7,8 +7,11 @@ import path from 'path';
 import {
   BASE_DIR,
   BRIDGE_PORT,
+  CDP_DATA_DIR,
   DATA_DIR,
+  normalizeCdpUrl,
   resolveChromeExecutable,
+  saveCdpUrl,
   SOCKET_PATH,
 } from './config';
 
@@ -21,35 +24,42 @@ interface RpcResponse {
 const HELP = `bnav - Browser Navigator CLI
 
 Navigation & Interaction:
-  bnav open <url>                 Open URL and print interactive snapshot
-  bnav snap [--text]              Print viewport nodes (--text includes page text)
-  bnav click <ref>                Click element ref (e.g. e1, f1:e2)
-  bnav fill <ref> <text>          Fill input ref with text
-  bnav select <ref> <value>       Select dropdown option value
-  bnav hover <ref>                Hover over element ref
-  bnav upload <ref> <file>        Upload file to <input type="file">
-  bnav press <key>                Press key (Enter, Escape, Tab, etc.)
-  bnav back                       Navigate back
-  bnav scroll <up|down>           Scroll viewport one screen
-  bnav wait <ms|text|css:sel>     Wait for delay, text, or CSS selector
-  bnav tabs                       List open tabs
-  bnav tab <index>                Switch to tab index
-  bnav shot [--som] [path]        Take screenshot (--som overlays ref boxes)
-  bnav eval <js|->                Evaluate JS in page ('-' reads from stdin)
+  bnav open <url>                         Open URL and print snapshot
+  bnav snap [--text] [--all]              Scan viewport (--all for full page)
+  bnav click <ref|x y> [--accept-dialog]  Click ref or (x, y) coordinates
+  bnav fill <ref> <text>                  Fill input ref with text
+  bnav select <ref> <value>               Select dropdown option value
+  bnav hover <ref>                        Hover over element ref
+  bnav upload <ref> <file>                Upload file to <input type="file">
+  bnav press <key>                        Press key (Enter, Escape, Tab, etc.)
+  bnav back                               Navigate back
+  bnav scroll <up|down>                   Scroll viewport one screen
+  bnav wait <ms|text|css:sel>             Wait for delay, text, or selector
+  bnav tabs                               List open tabs
+  bnav tab <index>                        Switch to tab index
+  bnav shot [--som] [path]                Take screenshot (--som ref boxes)
+  bnav eval <js|->                        Evaluate JS ('-' reads stdin)
+
+Emulation, Mocking & Dialogs:
+  bnav attach [url|port] [--launch]       Attach to CDP Chrome (default 9222)
+  bnav route <pattern> --body <json|@f>   Mock network response (--status, --type)
+  bnav route list | clear [pattern]       List or clear active route mocks
+  bnav emulate [--viewport WxH] [--device name] [--color-scheme dark|light]
+  bnav dialog <accept|dismiss|auto|status> [text]
 
 Auth & Chrome Extension Bridge:
-  bnav auth export <file>         Export cookies & localStorage to JSON
-  bnav auth import <file>         Import cookies & localStorage from JSON
-  bnav bridge [--port 19223]      Start localhost bridge for Chrome extension
+  bnav auth export <file>                 Export cookies & localStorage
+  bnav auth import <file>                 Import cookies & localStorage
+  bnav bridge [--port 19223]              Start bridge for Chrome extension
 
 Developer Debug & Diagnostics:
-  bnav logs [--clear]             Show console logs, page errors & failed requests
-  bnav net [--failed] [--clear]   Show network requests (--failed for >=400/errors)
-  bnav inspect <ref>              Inspect DOM attrs, rect, styles & outerHTML
-  bnav trace <start|stop> [path]  Record Playwright Trace (.zip) for show-trace
-  bnav status                     Show daemon status and active tab info
-  bnav doctor                     Check local/Ubuntu browser & env readiness
-  bnav stop                       Close browser and stop daemon`;
+  bnav logs [--clear]                     Show console logs & page errors
+  bnav net [--failed] [--clear] [--body n] Show network logs or #n response body
+  bnav inspect <ref>                      Inspect DOM attrs, rect & styles
+  bnav trace <start|stop> [path]          Record Playwright Trace (.zip)
+  bnav status                             Show daemon status and active tab
+  bnav doctor                             Check browser & environment readiness
+  bnav stop                               Close browser/detach & stop daemon`;
 
 function requestSocket(payload: Record<string, unknown>): Promise<RpcResponse> {
   return new Promise((resolve, reject) => {
@@ -82,6 +92,15 @@ function requestSocket(payload: Record<string, unknown>): Promise<RpcResponse> {
   });
 }
 
+async function stopDaemonIfRunning(): Promise<void> {
+  try {
+    await requestSocket({ cmd: 'stop', args: {} });
+    await new Promise((r) => setTimeout(r, 300));
+  } catch {
+    if (fs.existsSync(SOCKET_PATH)) fs.unlinkSync(SOCKET_PATH);
+  }
+}
+
 async function ensureDaemon(): Promise<void> {
   try {
     await requestSocket({ cmd: 'ping' });
@@ -111,6 +130,59 @@ async function ensureDaemon(): Promise<void> {
     }
   }
   throw new Error(`Timed out waiting for bnav daemon at ${SOCKET_PATH}`);
+}
+
+async function checkCdpReachable(cdpUrl: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${cdpUrl.replace(/\/$/, '')}/json/version`);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function handleAttach(rest: string[]): Promise<void> {
+  const shouldLaunch = rest.includes('--launch');
+  const rawTarget = rest.find((a) => a !== '--launch');
+  const cdpUrl = normalizeCdpUrl(rawTarget);
+
+  if (shouldLaunch) {
+    const exe = resolveChromeExecutable();
+    if (!exe) {
+      throw new Error('Chrome executable not found. Set BNAV_CHROME_PATH.');
+    }
+    const port = new URL(cdpUrl).port || '9222';
+    fs.mkdirSync(CDP_DATA_DIR, { recursive: true });
+    const child = spawn(
+      exe,
+      [
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${CDP_DATA_DIR}`,
+        '--no-first-run',
+      ],
+      { detached: true, stdio: 'ignore' }
+    );
+    child.unref();
+
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      if (await checkCdpReachable(cdpUrl)) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+
+  if (!(await checkCdpReachable(cdpUrl))) {
+    throw new Error(
+      `Cannot reach Chrome CDP at ${cdpUrl}.\nStart Chrome with --remote-debugging-port=9222 --user-data-dir="${CDP_DATA_DIR}" or run: bnav attach --launch`
+    );
+  }
+
+  await stopDaemonIfRunning();
+  saveCdpUrl(cdpUrl);
+  await ensureDaemon();
+  const res = await requestSocket({ cmd: 'status', args: {} });
+  if (!res.ok) throw new Error(res.error || 'Attach failed');
+  console.log(res.output);
 }
 
 function readStdin(): Promise<string> {
@@ -157,6 +229,12 @@ function runDoctor(): void {
   console.log(lines.join('\n'));
 }
 
+function getFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
+  return undefined;
+}
+
 async function parseArgs(
   argv: string[]
 ): Promise<{ cmd: string; args: Record<string, unknown> } | null> {
@@ -171,16 +249,32 @@ async function parseArgs(
       runDoctor();
       return null;
 
+    case 'attach':
+      await handleAttach(rest);
+      return null;
+
     case 'open':
       if (!rest[0]) throw new Error('Usage: bnav open <url>');
       return { cmd: 'open', args: { url: rest[0] } };
 
     case 'snap':
-      return { cmd: 'snap', args: { text: rest.includes('--text') } };
+      return {
+        cmd: 'snap',
+        args: { text: rest.includes('--text'), all: rest.includes('--all') },
+      };
 
-    case 'click':
-      if (!rest[0]) throw new Error('Usage: bnav click <ref>');
-      return { cmd: 'click', args: { ref: rest[0] } };
+    case 'click': {
+      const acceptDialog = rest.includes('--accept-dialog');
+      const pos = rest.filter((a) => a !== '--accept-dialog');
+      if (pos.length >= 2 && /^\d+(\.\d+)?$/.test(pos[0]) && /^\d+(\.\d+)?$/.test(pos[1])) {
+        return {
+          cmd: 'click',
+          args: { x: Number(pos[0]), y: Number(pos[1]), acceptDialog },
+        };
+      }
+      if (!pos[0]) throw new Error('Usage: bnav click <ref|x y> [--accept-dialog]');
+      return { cmd: 'click', args: { ref: pos[0], acceptDialog } };
+    }
 
     case 'fill':
       if (!rest[0] || rest.length < 2) throw new Error('Usage: bnav fill <ref> <text>');
@@ -239,6 +333,50 @@ async function parseArgs(
       return { cmd: 'eval', args: { js } };
     }
 
+    case 'route': {
+      if (rest[0] === 'list') return { cmd: 'route_list', args: {} };
+      if (rest[0] === 'clear') return { cmd: 'route_clear', args: { pattern: rest[1] } };
+      const pattern = rest[0];
+      const body = getFlagValue(rest, '--body');
+      if (!pattern || body === undefined) {
+        throw new Error(
+          'Usage: bnav route <pattern> --body <json|@file> [--status 200] [--type application/json]'
+        );
+      }
+      return {
+        cmd: 'route_add',
+        args: {
+          pattern,
+          body,
+          status: Number(getFlagValue(rest, '--status') || 200),
+          contentType: getFlagValue(rest, '--type') || 'application/json',
+        },
+      };
+    }
+
+    case 'emulate': {
+      const viewport = getFlagValue(rest, '--viewport');
+      const device = getFlagValue(rest, '--device');
+      const colorScheme = getFlagValue(rest, '--color-scheme');
+      if (!viewport && !device && !colorScheme) {
+        throw new Error(
+          'Usage: bnav emulate [--viewport WxH] [--device <name>] [--color-scheme dark|light]'
+        );
+      }
+      return { cmd: 'emulate', args: { viewport, device, colorScheme } };
+    }
+
+    case 'dialog': {
+      const [action = 'status', ...more] = rest;
+      if (action === 'auto') {
+        return {
+          cmd: 'dialog',
+          args: { action: 'auto', mode: more[0] || 'none', text: more[1] },
+        };
+      }
+      return { cmd: 'dialog', args: { action, text: more.join(' ') || undefined } };
+    }
+
     case 'auth': {
       const [action, file] = rest;
       if ((action !== 'export' && action !== 'import') || !file) {
@@ -248,8 +386,7 @@ async function parseArgs(
     }
 
     case 'bridge': {
-      const portIdx = rest.indexOf('--port');
-      const port = portIdx >= 0 ? Number(rest[portIdx + 1]) : BRIDGE_PORT;
+      const port = Number(getFlagValue(rest, '--port') || BRIDGE_PORT);
       if (Number.isNaN(port)) throw new Error('Usage: bnav bridge [--port 19223]');
       return { cmd: 'bridge', args: { port } };
     }
@@ -257,11 +394,16 @@ async function parseArgs(
     case 'logs':
       return { cmd: 'logs', args: { clear: rest.includes('--clear') } };
 
-    case 'net':
+    case 'net': {
+      const bodyIdx = getFlagValue(rest, '--body');
+      if (bodyIdx !== undefined) {
+        return { cmd: 'net_body', args: { index: Number(bodyIdx) } };
+      }
       return {
         cmd: 'net',
         args: { failed: rest.includes('--failed'), clear: rest.includes('--clear') },
       };
+    }
 
     case 'inspect':
       if (!rest[0]) throw new Error('Usage: bnav inspect <ref>');
@@ -299,6 +441,7 @@ async function main(): Promise<void> {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ECONNREFUSED') {
         if (fs.existsSync(SOCKET_PATH)) fs.unlinkSync(SOCKET_PATH);
+        if (parsed.cmd === 'stop') saveCdpUrl(null);
         console.log(`Daemon is not running. (base: ${BASE_DIR})`);
         return;
       }

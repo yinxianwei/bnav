@@ -30,21 +30,30 @@ npx playwright-core install-deps chromium
 
 ### 导航与交互
 ```bash
-bnav open <url>               # 打开页面并返回视口可交互节点
-bnav snap [--text]            # 返回视口节点（--text 附带正文纯文本）
-bnav click <ref>              # 点击节点（支持 e1 与 iframe 节点 f1:e2）
-bnav fill <ref> <text>        # 清空并输入文本
-bnav select <ref> <value>     # 选择下拉框选项
-bnav hover <ref>              # 悬停元素
-bnav upload <ref> <file>      # 上传文件
-bnav press <key>              # 发送按键（Enter, Escape, Tab 等）
-bnav back                     # 后退一页
-bnav scroll <up|down>         # 滚动一屏并返回新 snapshot
-bnav wait <ms|text|css:sel>   # 等待毫秒、文本或 CSS 选择器出现
-bnav tabs                     # 列出所有打开的标签页
-bnav tab <index>              # 切换到指定标签页
-bnav shot [--som] [path]      # 截图（--som 叠加编号框），输出图片路径
-bnav eval <js|->              # 执行 JS 并输出 JSON（'-' 从 stdin 读取）
+bnav open <url>                         # 打开页面并返回视口可交互节点
+bnav snap [--text] [--all]              # 返回视口节点（--all 扫描整页，--text 附带正文）
+bnav click <ref|x y> [--accept-dialog]  # 点击节点（e1/f1:e2）或坐标，可选自动确认弹窗
+bnav fill <ref> <text>                  # 清空并输入文本
+bnav select <ref> <value>               # 选择下拉框选项
+bnav hover <ref>                        # 悬停元素
+bnav upload <ref> <file>                # 上传文件
+bnav press <key>                        # 发送按键（Enter, Escape, Tab 等）
+bnav back                               # 后退一页
+bnav scroll <up|down>                   # 滚动一屏并返回新 snapshot
+bnav wait <ms|text|css:sel>             # 等待毫秒、文本或 CSS 选择器出现
+bnav tabs                               # 列出所有打开的标签页
+bnav tab <index>                        # 切换到指定标签页
+bnav shot [--som] [path]                # 截图（--som 叠加编号框），输出图片路径
+bnav eval <js|->                        # 执行 JS 并输出 JSON（'-' 从 stdin 读取）
+```
+
+### CDP 接管、接口 Mock、设备模拟与弹窗
+```bash
+bnav attach [url|port] [--launch]       # 一等接管 CDP Chrome（--launch 自动拉起调试实例）
+bnav route <pattern> --body <json|@f>   # 接口 Mock（--status 200 --type application/json）
+bnav route list | clear [pattern]       # 查看或清除路由 Mock
+bnav emulate [--viewport WxH] [--device "iPhone 15"] [--color-scheme dark|light]
+bnav dialog <accept|dismiss|auto|status> [text]  # 处理 alert/confirm/prompt 弹窗
 ```
 
 ### 登录态与 Chrome 扩展同步
@@ -61,13 +70,13 @@ bnav bridge [--port 19223]    # 开启本地桥接服务供 Chrome 扩展一键�
 
 ### 开发者 Debug 与诊断
 ```bash
-bnav logs [--clear]           # 查看页面 console 输出、未捕获异常与失败请求
-bnav net [--failed] [--clear] # 查看网络请求（--failed 仅显示 >=400 或失败请求）
-bnav inspect <ref>            # 查看元素属性、坐标尺寸、计算样式与 outerHTML
-bnav trace <start|stop> [out] # 录制 Playwright Trace (.zip)，用 show-trace 查看
-bnav status                   # 查看 Daemon 状态、模式与当前标签页
-bnav doctor                   # 检查本机或 Ubuntu 浏览器/字体/xvfb 环境
-bnav stop                     # 关闭浏览器并退出常驻 Daemon
+bnav logs [--clear]             # 查看页面 console 输出、未捕获异常与失败请求
+bnav net [--failed] [--clear] [--body n]  # 查看网络请求或第 n 条响应体
+bnav inspect <ref>              # 查看元素属性、坐标尺寸、计算样式与 outerHTML
+bnav trace <start|stop> [out]   # 录制 Playwright Trace (.zip)，用 show-trace 查看
+bnav status                     # 查看 Daemon 状态、模式与当前标签页
+bnav doctor                     # 检查本机或 Ubuntu 浏览器/字体/xvfb 环境
+bnav stop                       # 关闭浏览器/断开 CDP 并退出常驻 Daemon
 ```
 
 ## 环境变量

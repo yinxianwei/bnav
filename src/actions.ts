@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { BrowserContext, Cookie, Page } from 'playwright-core';
+import { BrowserContext, Cookie, devices, Dialog, Page } from 'playwright-core';
 import { SHOTS_DIR, SOCKET_PATH, TRACES_DIR } from './config';
 import { DebugStore, inspectElement } from './debug';
 import {
@@ -10,11 +10,29 @@ import {
   resolveRefLocator,
 } from './snapshot';
 
+export interface RouteMock {
+  pattern: string;
+  status: number;
+  contentType: string;
+  body: string;
+  handler: (route: import('playwright-core').Route) => Promise<void>;
+}
+
+export interface DialogState {
+  pending: Dialog | null;
+  autoMode: 'none' | 'accept' | 'dismiss';
+  autoText?: string;
+  oneShotAccept: boolean;
+}
+
 export interface ActionContext {
   context: BrowserContext;
   isCdp: boolean;
   headless: boolean;
+  cdpUrl?: string;
   debug: DebugStore;
+  routes: Map<string, RouteMock>;
+  dialog: DialogState;
   getPage: () => Promise<Page>;
   setActivePage: (page: Page) => void;
 }
@@ -37,6 +55,13 @@ async function waitForStable(page: Page): Promise<void> {
 function normalizeUrl(raw: string): string {
   if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(raw)) return raw;
   return `https://${raw}`;
+}
+
+function resolveDevicePreset(name: string) {
+  if (devices[name]) return { name, preset: devices[name] };
+  const lower = name.toLowerCase();
+  const key = Object.keys(devices).find((k) => k.toLowerCase() === lower);
+  return key ? { name: key, preset: devices[key] } : null;
 }
 
 export async function importStorageState(
@@ -92,10 +117,31 @@ export async function runAction(
     }
 
     case 'snap':
-      return captureSnapshot(page, Boolean(args.text));
+      return captureSnapshot(page, {
+        text: Boolean(args.text),
+        all: Boolean(args.all),
+      });
 
     case 'click': {
-      await resolveRefLocator(page, String(args.ref || '')).click({ timeout: 5000 });
+      if (args.acceptDialog) {
+        if (ctx.dialog.pending) {
+          await ctx.dialog.pending.accept().catch(() => {});
+          ctx.dialog.pending = null;
+        } else {
+          ctx.dialog.oneShotAccept = true;
+        }
+      }
+      try {
+        if (args.x !== undefined && args.y !== undefined) {
+          await page.mouse.click(Number(args.x), Number(args.y));
+        } else {
+          await resolveRefLocator(page, String(args.ref || '')).click({
+            timeout: 5000,
+          });
+        }
+      } finally {
+        ctx.dialog.oneShotAccept = false;
+      }
       await waitForStable(await ctx.getPage());
       return captureSnapshot(await ctx.getPage());
     }
@@ -210,6 +256,117 @@ export async function runAction(
       return result === undefined ? 'undefined' : JSON.stringify(result, null, 2);
     }
 
+    case 'route_add': {
+      const pattern = String(args.pattern || '');
+      const status = Number(args.status || 200);
+      const contentType = String(args.contentType || 'application/json');
+      let body = String(args.body ?? '');
+      if (body.startsWith('@')) {
+        const filePath = path.resolve(body.slice(1));
+        if (!fs.existsSync(filePath)) throw new Error(`Mock file not found: ${filePath}`);
+        body = fs.readFileSync(filePath, 'utf8');
+      }
+
+      const prev = ctx.routes.get(pattern);
+      if (prev) {
+        await ctx.context.unroute(pattern, prev.handler).catch(() => {});
+      }
+
+      const handler = async (route: import('playwright-core').Route) => {
+        await route.fulfill({ status, contentType, body });
+      };
+      await ctx.context.route(pattern, handler);
+      ctx.routes.set(pattern, { pattern, status, contentType, body, handler });
+      return `Mocked route ${pattern} -> ${status} (${contentType}, ${body.length} bytes)`;
+    }
+
+    case 'route_list': {
+      if (!ctx.routes.size) return '(no active route mocks)';
+      return Array.from(ctx.routes.values())
+        .map((r) => `${r.pattern} -> ${r.status} (${r.contentType}, ${r.body.length} bytes)`)
+        .join('\n');
+    }
+
+    case 'route_clear': {
+      const pattern = args.pattern ? String(args.pattern) : undefined;
+      if (pattern) {
+        const existing = ctx.routes.get(pattern);
+        if (!existing) return `No route mock found for: ${pattern}`;
+        await ctx.context.unroute(pattern, existing.handler);
+        ctx.routes.delete(pattern);
+        return `Cleared route mock: ${pattern}`;
+      }
+      await ctx.context.unrouteAll({ behavior: 'ignoreErrors' });
+      const count = ctx.routes.size;
+      ctx.routes.clear();
+      return `Cleared ${count} route mock(s).`;
+    }
+
+    case 'emulate': {
+      const applied: string[] = [];
+      if (args.device) {
+        const found = resolveDevicePreset(String(args.device));
+        if (!found) {
+          throw new Error(`Unknown Playwright device preset: ${args.device}`);
+        }
+        if (found.preset.viewport) {
+          await page.setViewportSize(found.preset.viewport);
+          applied.push(
+            `device=${found.name} (${found.preset.viewport.width}x${found.preset.viewport.height})`
+          );
+        }
+      }
+      if (args.viewport) {
+        const m = /^(\d+)x(\d+)$/i.exec(String(args.viewport));
+        if (!m) throw new Error('Invalid viewport format. Use WxH, e.g. 390x844');
+        const width = Number(m[1]);
+        const height = Number(m[2]);
+        await page.setViewportSize({ width, height });
+        applied.push(`viewport=${width}x${height}`);
+      }
+      if (args.colorScheme) {
+        const scheme = String(args.colorScheme) as 'dark' | 'light' | 'no-preference';
+        await page.emulateMedia({ colorScheme: scheme });
+        applied.push(`colorScheme=${scheme}`);
+      }
+      const snap = await captureSnapshot(page);
+      return `Emulated: ${applied.join(', ')}\n${snap}`;
+    }
+
+    case 'dialog': {
+      const action = String(args.action || 'status');
+      const text = args.text !== undefined ? String(args.text) : undefined;
+      if (action === 'auto') {
+        const mode = String(args.mode || 'none');
+        if (mode !== 'accept' && mode !== 'dismiss' && mode !== 'none') {
+          throw new Error('Usage: bnav dialog auto <accept|dismiss|none> [text]');
+        }
+        ctx.dialog.autoMode = mode;
+        ctx.dialog.autoText = text;
+        return `Dialog auto mode set to: ${mode}`;
+      }
+      if (action === 'accept') {
+        if (!ctx.dialog.pending) return 'No pending dialog.';
+        const d = ctx.dialog.pending;
+        ctx.dialog.pending = null;
+        await d.accept(text);
+        return `Accepted ${d.type()}: ${d.message()}`;
+      }
+      if (action === 'dismiss') {
+        if (!ctx.dialog.pending) return 'No pending dialog.';
+        const d = ctx.dialog.pending;
+        ctx.dialog.pending = null;
+        await d.dismiss();
+        return `Dismissed ${d.type()}: ${d.message()}`;
+      }
+      return [
+        `Auto mode: ${ctx.dialog.autoMode}`,
+        ctx.dialog.pending
+          ? `Pending ${ctx.dialog.pending.type()}: ${ctx.dialog.pending.message()}`
+          : 'Pending: none',
+      ].join('\n');
+    }
+
     case 'auth_export': {
       const outPath = path.resolve(String(args.file || 'auth.json'));
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -229,6 +386,9 @@ export async function runAction(
 
     case 'net':
       return ctx.debug.getNetwork(Boolean(args.failed), Boolean(args.clear));
+
+    case 'net_body':
+      return ctx.debug.getNetworkBody(Number(args.index));
 
     case 'inspect':
       return inspectElement(page, String(args.ref || ''));
@@ -256,13 +416,15 @@ export async function runAction(
     }
 
     case 'status': {
-      const mode = ctx.isCdp ? 'cdp' : ctx.headless ? 'headless' : 'headed';
+      const mode = ctx.isCdp ? `cdp (${ctx.cdpUrl})` : ctx.headless ? 'headless' : 'headed';
       const tabs = ctx.context.pages().filter((p) => !p.isClosed()).length;
       const title = await page.title().catch(() => '');
       return [
         `Status: running (${mode})`,
         `Socket: ${SOCKET_PATH}`,
         `Tabs: ${tabs}`,
+        `Routes: ${ctx.routes.size}`,
+        `Dialog: ${ctx.dialog.autoMode}${ctx.dialog.pending ? ' (pending)' : ''}`,
         `Tracing: ${ctx.debug.isTracing ? 'recording' : 'idle'}`,
         `URL: ${page.url()}`,
         `Title: ${title}`,

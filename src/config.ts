@@ -11,6 +11,8 @@ export const BASE_DIR =
   process.env.BNAV_HOME || path.join(os.homedir(), '.bnav');
 export const DATA_DIR =
   process.env.BNAV_DATA_DIR || path.join(BASE_DIR, 'profile');
+export const CDP_DATA_DIR = path.join(BASE_DIR, 'cdp-profile');
+export const CDP_FILE = path.join(BASE_DIR, 'cdp-url');
 export const SHOTS_DIR = path.join(BASE_DIR, 'shots');
 export const TRACES_DIR = path.join(BASE_DIR, 'traces');
 export const BRIDGE_PORT = Number(process.env.BNAV_BRIDGE_PORT || 19223);
@@ -21,6 +23,7 @@ export interface BrowserHandle {
   context: BrowserContext;
   isCdp: boolean;
   headless: boolean;
+  cdpUrl?: string;
   close: () => Promise<void>;
 }
 
@@ -32,14 +35,44 @@ export function resolveChromeExecutable(): string | undefined {
   return undefined;
 }
 
+export function normalizeCdpUrl(raw?: string): string {
+  const val = (raw || '9222').trim();
+  if (/^\d+$/.test(val)) return `http://127.0.0.1:${val}`;
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(val)) return val;
+  return `http://${val}`;
+}
+
+export function readSavedCdpUrl(): string | undefined {
+  try {
+    if (fs.existsSync(CDP_FILE)) {
+      const val = fs.readFileSync(CDP_FILE, 'utf8').trim();
+      return val || undefined;
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return undefined;
+}
+
+export function saveCdpUrl(url: string | null): void {
+  if (!url) {
+    if (fs.existsSync(CDP_FILE)) fs.unlinkSync(CDP_FILE);
+    return;
+  }
+  fs.mkdirSync(BASE_DIR, { recursive: true });
+  fs.writeFileSync(CDP_FILE, url, 'utf8');
+}
+
 export async function launchBrowser(): Promise<BrowserHandle> {
-  if (process.env.BNAV_CDP_URL) {
-    const browser = await chromium.connectOverCDP(process.env.BNAV_CDP_URL);
+  const cdpUrl = process.env.BNAV_CDP_URL || readSavedCdpUrl();
+  if (cdpUrl) {
+    const browser = await chromium.connectOverCDP(cdpUrl);
     const context = browser.contexts()[0] || (await browser.newContext());
     return {
       context,
       isCdp: true,
       headless: false,
+      cdpUrl,
       close: () => browser.close(),
     };
   }
