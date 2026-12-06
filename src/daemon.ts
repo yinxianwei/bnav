@@ -1,0 +1,213 @@
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import { Page } from 'playwright-core';
+import { importStorageState, runAction, StorageStateData } from './actions';
+import { BASE_DIR, BRIDGE_PORT, launchBrowser, SOCKET_PATH } from './config';
+import { DebugStore } from './debug';
+
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function main(): Promise<void> {
+  const handle = await launchBrowser();
+  const { context, isCdp, headless } = handle;
+  const debug = new DebugStore();
+
+  let activePage: Page | null = context.pages()[0] || (await context.newPage());
+
+  const attachPageListeners = (page: Page) => {
+    debug.attachPage(page);
+    page.on('close', () => {
+      if (activePage === page) {
+        const remaining = context.pages().filter((p) => !p.isClosed());
+        activePage = remaining[remaining.length - 1] || null;
+      }
+    });
+  };
+
+  context.pages().forEach(attachPageListeners);
+  context.on('page', (newPage) => {
+    activePage = newPage;
+    attachPageListeners(newPage);
+  });
+
+  const getPage = async (): Promise<Page> => {
+    if (!activePage || activePage.isClosed()) {
+      const existing = context.pages().filter((p) => !p.isClosed());
+      activePage = existing[existing.length - 1] || (await context.newPage());
+      attachPageListeners(activePage);
+    }
+    return activePage;
+  };
+
+  if (fs.existsSync(SOCKET_PATH)) {
+    fs.unlinkSync(SOCKET_PATH);
+  }
+
+  let queue: Promise<void> = Promise.resolve();
+  let shuttingDown = false;
+  let bridgeServer: http.Server | null = null;
+
+  const ensureBridge = (port = BRIDGE_PORT): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (bridgeServer) {
+        resolve(`Chrome extension bridge already listening on http://127.0.0.1:${port}`);
+        return;
+      }
+
+      const srv = http.createServer((req, res) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        if (req.method === 'GET' && req.url === '/ping') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+
+        if (req.method === 'POST' && req.url === '/auth/import') {
+          queue = queue.then(async () => {
+            try {
+              const raw = await readBody(req);
+              const state: StorageStateData = JSON.parse(raw || '{}');
+              const page = await getPage();
+              const summary = await importStorageState(context, page, state);
+
+              const syncFile = path.join(BASE_DIR, 'last-sync.json');
+              fs.mkdirSync(BASE_DIR, { recursive: true });
+              fs.writeFileSync(syncFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, summary, syncFile }));
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              res.writeHead(500, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: message }));
+            }
+          });
+          return;
+        }
+
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+      });
+
+      srv.on('error', (err) => {
+        bridgeServer = null;
+        reject(err);
+      });
+
+      srv.listen(port, '127.0.0.1', () => {
+        bridgeServer = srv;
+        resolve(
+          `Chrome extension bridge listening on http://127.0.0.1:${port}\nSynced sessions are also saved to ${path.join(BASE_DIR, 'last-sync.json')}`
+        );
+      });
+    });
+
+  const cleanupAndExit = async (code = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    bridgeServer?.close();
+    server.close();
+    await handle.close().catch(() => {});
+    if (fs.existsSync(SOCKET_PATH)) {
+      fs.unlinkSync(SOCKET_PATH);
+    }
+    process.exit(code);
+  };
+
+  context.on('close', () => {
+    void cleanupAndExit(0);
+  });
+
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST' || req.url !== '/cmd') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Not found' }));
+      return;
+    }
+
+    queue = queue.then(async () => {
+      try {
+        const raw = await readBody(req);
+        const { cmd, args = {} } = JSON.parse(raw || '{}');
+
+        if (cmd === 'ping') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, output: 'pong' }));
+          return;
+        }
+
+        if (cmd === 'bridge') {
+          const port = Number(args.port || BRIDGE_PORT);
+          const output = await ensureBridge(port);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, output }));
+          return;
+        }
+
+        if (cmd === 'stop') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, output: 'Daemon stopped.' }));
+          setImmediate(() => void cleanupAndExit(0));
+          return;
+        }
+
+        const output = await runAction(
+          {
+            context,
+            isCdp,
+            headless,
+            debug,
+            getPage,
+            setActivePage: (p) => {
+              activePage = p;
+            },
+          },
+          cmd,
+          args
+        );
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, output }));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: message }));
+      }
+    });
+  });
+
+  server.listen(SOCKET_PATH, () => {
+    try {
+      fs.chmodSync(SOCKET_PATH, 0o600);
+    } catch {
+      // Ignore chmod errors on platforms/filesystems that don't support it
+    }
+  });
+
+  process.on('SIGINT', () => void cleanupAndExit(0));
+  process.on('SIGTERM', () => void cleanupAndExit(0));
+}
+
+main().catch((err) => {
+  console.error('bnav daemon failed to start:', err);
+  if (fs.existsSync(SOCKET_PATH)) {
+    fs.unlinkSync(SOCKET_PATH);
+  }
+  process.exit(1);
+});
