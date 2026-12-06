@@ -10,6 +10,7 @@ import {
   BRIDGE_PORT,
   CDP_DATA_DIR,
   DATA_DIR,
+  disableChromeTranslate,
   normalizeCdpUrl,
   readSavedCdpPid,
   resolveChromeExecutable,
@@ -160,6 +161,7 @@ async function handleAttach(rest: string[]): Promise<void> {
     }
     const port = new URL(cdpUrl).port || '9222';
     fs.mkdirSync(CDP_DATA_DIR, { recursive: true });
+    disableChromeTranslate(CDP_DATA_DIR);
     const isMac = os.platform() === 'darwin';
     const headless = process.env.BNAV_HEADLESS
       ? process.env.BNAV_HEADLESS === 'true'

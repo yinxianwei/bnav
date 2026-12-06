@@ -135,6 +135,28 @@ export function findChromePid(isCdp: boolean): number | null {
   return null;
 }
 
+export function disableChromeTranslate(profileDir: string): void {
+  try {
+    const defaultDir = path.join(profileDir, 'Default');
+    fs.mkdirSync(defaultDir, { recursive: true });
+    const prefsPath = path.join(defaultDir, 'Preferences');
+    let prefs: Record<string, unknown> = {};
+    if (fs.existsSync(prefsPath)) {
+      prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8'));
+    }
+    const existingTranslate =
+      typeof prefs.translate === 'object' && prefs.translate !== null
+        ? (prefs.translate as Record<string, unknown>)
+        : {};
+    if (existingTranslate.enabled !== false) {
+      prefs.translate = { ...existingTranslate, enabled: false };
+      fs.writeFileSync(prefsPath, JSON.stringify(prefs), 'utf8');
+    }
+  } catch {
+    // Ignore preference write errors
+  }
+}
+
 export async function launchBrowser(): Promise<BrowserHandle> {
   const cdpUrl = process.env.BNAV_CDP_URL || readSavedCdpUrl();
   if (cdpUrl) {
@@ -150,6 +172,7 @@ export async function launchBrowser(): Promise<BrowserHandle> {
   }
 
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  disableChromeTranslate(DATA_DIR);
 
   const isMac = os.platform() === 'darwin';
   const headless = process.env.BNAV_HEADLESS
