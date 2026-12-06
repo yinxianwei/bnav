@@ -37,11 +37,25 @@ function getFrontmostPid(): number | null {
   }
 }
 
-function startMacIndicator(
-  isCdp: boolean,
-  headless: boolean,
-  restorePid: number | null
-): ChildProcess | null {
+function scheduleFocusRestore(restorePid: number | null): void {
+  if (!restorePid || os.platform() !== 'darwin') return;
+  const binPath = path.join(__dirname, 'bnav-indicator');
+  if (!fs.existsSync(binPath)) return;
+
+  for (const delayMs of [300, 1000]) {
+    setTimeout(() => {
+      try {
+        execFileSync(binPath, ['--activate', String(restorePid)], {
+          stdio: 'ignore',
+        });
+      } catch {
+        // Ignore activation errors
+      }
+    }, delayMs).unref();
+  }
+}
+
+function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | null {
   if (
     os.platform() !== 'darwin' ||
     headless ||
@@ -57,10 +71,7 @@ function startMacIndicator(
   const chromePid = findChromePid(isCdp);
   if (!chromePid) return null;
 
-  const args = restorePid
-    ? [String(chromePid), String(restorePid)]
-    : [String(chromePid)];
-  const child = spawn(binPath, args, { stdio: 'ignore' });
+  const child = spawn(binPath, [String(chromePid)], { stdio: 'ignore' });
   child.unref();
   return child;
 }
@@ -89,7 +100,8 @@ async function main(): Promise<void> {
   const wiredDialogs = new WeakSet<Page>();
 
   let activePage: Page | null = context.pages()[0] || (await context.newPage());
-  const indicatorProc = startMacIndicator(isCdp, headless, restorePid);
+  if (!headless) scheduleFocusRestore(restorePid);
+  const indicatorProc = startMacIndicator(isCdp, headless);
 
   const attachPageListeners = (page: Page) => {
     debug.attachPage(page);

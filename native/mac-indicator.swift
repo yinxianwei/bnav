@@ -54,11 +54,25 @@ func captureWindowToPng(pid: pid_t, outPath: String) async throws {
     try pngData.write(to: URL(fileURLWithPath: outPath))
 }
 
+let _ = NSApplication.shared
+NSApp.setActivationPolicy(.prohibited)
+
 let args = CommandLine.arguments
 
 if args.count >= 2 && args[1] == "--frontmost" {
     if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
         print(pid)
+    }
+    exit(0)
+}
+
+if args.count >= 3 && args[1] == "--activate" {
+    if let rPid = pid_t(args[2]) {
+        if #available(macOS 14.0, *) {
+            NSRunningApplication(processIdentifier: rPid)?.activate()
+        } else {
+            NSRunningApplication(processIdentifier: rPid)?.activate(options: [.activateIgnoringOtherApps])
+        }
     }
     exit(0)
 }
@@ -82,10 +96,9 @@ if args.count >= 4 && args[1] == "--shot" {
 }
 
 guard args.count >= 2, let targetPid = pid_t(args[1]) else {
-    fputs("Usage: bnav-indicator <chrome-pid> [restore-pid] | --shot <chrome-pid> <output-png> | --frontmost\n", stderr)
+    fputs("Usage: bnav-indicator <chrome-pid> | --shot <chrome-pid> <output-png> | --frontmost | --activate <pid>\n", stderr)
     exit(2)
 }
-let restorePid: pid_t? = args.count >= 3 ? pid_t(args[2]) : nil
 
 var activeStream: SCStream?
 let outputHandler = DiscardOutput()
@@ -140,12 +153,6 @@ Task {
         try stream.addStreamOutput(outputHandler, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
         activeStream = stream
-
-        if let rPid = restorePid, rPid != targetPid {
-            _ = await MainActor.run {
-                NSRunningApplication(processIdentifier: rPid)?.activate(options: [])
-            }
-        }
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + 2, repeating: 2)
