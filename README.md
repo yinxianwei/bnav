@@ -80,6 +80,7 @@ bnav stop                     # 关闭浏览器并退出常驻 Daemon
 | `BNAV_DATA_DIR` | 持久化浏览器配置目录 | `~/.bnav/profile` |
 | `BNAV_SOCKET` | Unix Domain Socket 路径 | `/tmp/bnav-<uid>.sock` |
 | `BNAV_BRIDGE_PORT` | Chrome 扩展桥接 HTTP 端口 | `19223` |
+| `BNAV_INDICATOR` | macOS 有头模式启用系统原生窗口共享标识 (`true` / `false`) | macOS 有头默认 `true` |
 
 ## License
 

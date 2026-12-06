@@ -17,7 +17,7 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"const {execSync}=require('child_process');if(process.platform==='darwin')try{execSync('swiftc -O native/mac-indicator.swift -o dist/bnav-indicator',{stdio:'inherit'})}catch{}\"",
     "dev": "tsc --watch",
     "prepublishOnly": "npm run build"
   },

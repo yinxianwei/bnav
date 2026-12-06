@@ -1,10 +1,48 @@
+import { ChildProcess, execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import http from 'http';
+import os from 'os';
 import path from 'path';
 import { Page } from 'playwright-core';
 import { importStorageState, runAction, StorageStateData } from './actions';
-import { BASE_DIR, BRIDGE_PORT, launchBrowser, SOCKET_PATH } from './config';
+import { BASE_DIR, BRIDGE_PORT, DATA_DIR, launchBrowser, SOCKET_PATH } from './config';
 import { DebugStore } from './debug';
+
+function findChromePidForDataDir(dataDir: string): number | null {
+  try {
+    const out = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' });
+    const marker = `--user-data-dir=${dataDir}`;
+    for (const line of out.split('\n')) {
+      if (!line.includes(marker) || line.includes('--type=')) continue;
+      const pid = Number(line.trim().split(/\s+/, 1)[0]);
+      if (pid > 0) return pid;
+    }
+  } catch {
+    // Ignore ps errors
+  }
+  return null;
+}
+
+function startMacIndicator(isCdp: boolean, headless: boolean): ChildProcess | null {
+  if (
+    os.platform() !== 'darwin' ||
+    headless ||
+    isCdp ||
+    process.env.BNAV_INDICATOR === 'false'
+  ) {
+    return null;
+  }
+
+  const binPath = path.join(__dirname, 'bnav-indicator');
+  if (!fs.existsSync(binPath)) return null;
+
+  const chromePid = findChromePidForDataDir(DATA_DIR);
+  if (!chromePid) return null;
+
+  const child = spawn(binPath, [String(chromePid)], { stdio: 'ignore' });
+  child.unref();
+  return child;
+}
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -21,6 +59,7 @@ async function main(): Promise<void> {
   const debug = new DebugStore();
 
   let activePage: Page | null = context.pages()[0] || (await context.newPage());
+  const indicatorProc = startMacIndicator(isCdp, headless);
 
   const attachPageListeners = (page: Page) => {
     debug.attachPage(page);
@@ -122,6 +161,7 @@ async function main(): Promise<void> {
   const cleanupAndExit = async (code = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    indicatorProc?.kill('SIGTERM');
     bridgeServer?.close();
     server.close();
     await handle.close().catch(() => {});
