@@ -142,7 +142,7 @@ Task {
         activeStream = stream
 
         if let rPid = restorePid, rPid != targetPid {
-            await MainActor.run {
+            _ = await MainActor.run {
                 NSRunningApplication(processIdentifier: rPid)?.activate(options: [])
             }
         }

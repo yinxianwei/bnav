@@ -12,12 +12,17 @@ async function isOriginAllowed(targetUrl) {
     const { allowlist } = await chrome.storage.local.get({ allowlist: '*' });
     const raw = (allowlist || '*').trim();
     if (!raw || raw === '*') return true;
-    const hostname = new URL(targetUrl).hostname.toLowerCase();
+    const u = new URL(targetUrl);
+    const hostname = u.hostname.toLowerCase();
+    const host = u.host.toLowerCase();
     const patterns = raw
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     return patterns.some((p) => {
+      if (p.includes(':')) {
+        return host === p;
+      }
       if (p.startsWith('*.')) {
         const suffix = p.slice(1);
         return hostname === p.slice(2) || hostname.endsWith(suffix);
